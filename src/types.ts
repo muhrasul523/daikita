@@ -347,6 +347,7 @@ export interface ScheduleBroadcastItemPayload {
 export interface SendAdminGroupReportPayload {
   title: string;
   messageText: string;
+  filterContext?: string;
   imageBase64?: string;
   imageMimeType?: string;
   fileName?: string;
@@ -355,6 +356,7 @@ export interface SendAdminGroupReportPayload {
 export interface SendAdminGroupReportResult {
   ok: boolean;
   detail: string;
+  reportId?: string;
   imageUrl?: string;
 }
 

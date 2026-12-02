@@ -42,9 +42,14 @@ export const DashboardReportActions: React.FC<DashboardReportActionsProps> = ({
     setBusyAction('chat');
     try {
       const report = buildReport();
+      const filterContext = [report.graphicSpec.filterBadge, report.graphicSpec.subtitle]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 180);
       const res = await onSendAdminGroupReport({
         title: report.title,
         messageText: report.messageText,
+        filterContext,
       });
       if (res.ok) {
         markDone('chat');
@@ -65,10 +70,15 @@ export const DashboardReportActions: React.FC<DashboardReportActionsProps> = ({
     setBusyAction('chat_graphic');
     try {
       const report = buildReport();
+      const filterContext = [report.graphicSpec.filterBadge, report.graphicSpec.subtitle]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 180);
       const dataUrl = renderDashboardGraphicPng(report.graphicSpec);
       const res = await onSendAdminGroupReport({
         title: report.title,
         messageText: report.messageText,
+        filterContext,
         imageBase64: dataUrl,
         imageMimeType: 'image/png',
         fileName: sanitizeReportFileName(report.fileName),

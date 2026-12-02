@@ -85,7 +85,15 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!waCheck.valid) {
+    const trimmedIdentifier = noWa.trim();
+    if (!trimmedIdentifier) {
+      onNotify(
+        'error',
+        role === 'Super Admin' ? 'Kode akses / nomor HP wajib diisi' : 'Nomor HP wajib diisi'
+      );
+      return;
+    }
+    if (role !== 'Super Admin' && !waCheck.valid) {
       onNotify('error', 'Nomor HP tidak valid', waCheck.error);
       return;
     }
@@ -97,7 +105,7 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
     setIsSaving(true);
     const ok = await onSaveAdminAkses({
       originalNoWa: editingOriginalWa || undefined,
-      noWa: waCheck.normalized,
+      noWa: waCheck.valid ? waCheck.normalized : trimmedIdentifier,
       nama: nama.trim(),
       role,
       status,
@@ -183,26 +191,33 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
                 htmlFor="akses-wa"
                 className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
               >
-                Nomor HP / WhatsApp <span className="text-rose-600 dark:text-rose-400">*</span>
+                {role === 'Super Admin' ? 'Nomor HP / Kode Akses Super Admin' : 'Nomor HP / WhatsApp'}{' '}
+                <span className="text-rose-600 dark:text-rose-400">*</span>
               </label>
               <input
                 id="akses-wa"
-                type="tel"
+                type="text"
                 required
                 value={noWa}
                 onChange={(e) => setNoWa(e.target.value)}
-                placeholder="081234567890"
+                placeholder={
+                  role === 'Super Admin' ? '081234567890 atau kode akses bebas' : '081234567890'
+                }
                 className="w-full rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
               {noWa.trim() !== '' && (
                 <p
                   className={`mt-1 text-[11px] font-medium ${
-                    waCheck.valid
+                    waCheck.valid || role === 'Super Admin'
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-amber-700 dark:text-amber-400'
                   }`}
                 >
-                  {waCheck.valid ? `Tersimpan: ${waCheck.normalized}` : waCheck.error}
+                  {waCheck.valid
+                    ? `Tersimpan: ${waCheck.normalized}`
+                    : role === 'Super Admin'
+                    ? `Kode akses Super Admin: ${noWa.trim()} (bebas, tidak wajib format WA)`
+                    : waCheck.error}
                 </p>
               )}
             </div>
@@ -438,7 +453,9 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
                               )}
                             </p>
                             <p className="mt-0.5 font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-                              {formatWADisplay(item.noWa)}
+                              {validateAndNormalizeWA(item.noWa).valid
+                                ? formatWADisplay(item.noWa)
+                                : item.noWa}
                             </p>
                             {item.catatan && (
                               <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">

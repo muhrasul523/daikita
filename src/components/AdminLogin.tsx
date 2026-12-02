@@ -52,13 +52,14 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (!waValidation.valid) {
-      setErrorMsg(waValidation.error);
+    const trimmed = noWa.trim();
+    if (!trimmed) {
+      setErrorMsg('Masukkan nomor HP / WhatsApp terlebih dahulu.');
       return;
     }
 
     setIsSubmitting(true);
-    const res = await onLogin(waValidation.normalized);
+    const res = await onLogin(waValidation.valid ? waValidation.normalized : trimmed);
     setIsSubmitting(false);
 
     if (!res.ok) {
@@ -152,9 +153,8 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
                 <Phone className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <input
                   id="admin-login-wa"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
+                  type="text"
+                  autoComplete="off"
                   required
                   value={noWa}
                   onChange={(e) => {
@@ -165,17 +165,9 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
                   className="w-full min-h-[50px] rounded-2xl border border-slate-200/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 pl-11 pr-4 py-3 text-base font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/25"
                 />
               </div>
-              {noWa.trim() !== '' && (
-                <p
-                  className={`mt-1.5 text-xs font-medium safe-wrap ${
-                    waValidation.valid
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-amber-700 dark:text-amber-400'
-                  }`}
-                >
-                  {waValidation.valid
-                    ? `Nomor terformat: ${formatWADisplay(waValidation.normalized)}`
-                    : waValidation.error}
+              {noWa.trim() !== '' && waValidation.valid && (
+                <p className="mt-1.5 text-xs font-medium safe-wrap text-emerald-700 dark:text-emerald-400">
+                  Nomor terformat: {formatWADisplay(waValidation.normalized)}
                 </p>
               )}
             </div>

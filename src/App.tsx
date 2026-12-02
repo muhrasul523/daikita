@@ -634,6 +634,25 @@ export default function App() {
         ...prev,
         adminAkses: res.data!.adminAkses,
       }));
+      if (
+        adminSession &&
+        payload.originalNoWa &&
+        payload.originalNoWa === adminSession.admin.noWa &&
+        res.data.updatedIdentifier &&
+        res.data.updatedIdentifier !== adminSession.admin.noWa
+      ) {
+        setAdminSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                admin: {
+                  ...prev.admin,
+                  noWa: res.data!.updatedIdentifier!,
+                },
+              }
+            : prev
+        );
+      }
       notify('success', 'Akses admin diperbarui', res.message);
       return true;
     }

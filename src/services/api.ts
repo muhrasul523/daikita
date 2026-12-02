@@ -668,18 +668,18 @@ export async function loginAdminByWa(
   gasUrl: string,
   noWa: string
 ): Promise<ApiResult<AdminSession>> {
-  const waCheck = validateAndNormalizeWA(noWa);
-  if (!waCheck.valid) {
-    return { status: 'error', message: waCheck.error };
+  const rawInput = String(noWa || '').trim();
+  if (!rawInput) {
+    return { status: 'error', message: 'Masukkan nomor HP / WhatsApp terlebih dahulu.' };
   }
-  const normalizedWa = waCheck.normalized;
+  const waCheck = validateAndNormalizeWA(rawInput);
 
   const url = gasUrl.trim();
   if (url) {
     try {
       return await callGasPost<AdminSession>(url, {
         action: 'loginAdmin',
-        noWa: normalizedWa,
+        noWa: waCheck.valid ? waCheck.normalized : rawInput,
       });
     } catch (err) {
       return {
@@ -694,21 +694,37 @@ export async function loginAdminByWa(
 
   const state = getLocalState();
   const list = state.adminAkses || DEFAULT_ADMIN_AKSES;
-  const matched = list.find(
-    (a) => (validateAndNormalizeWA(a.noWa).normalized || a.noWa) === normalizedWa
-  );
+
+  // Kondisi khusus: kode akses Super Admin tidak wajib mengikuti format WA (bisa 1 huruf/1 angka)
+  let matched = list.find((a) => {
+    if (a.role !== 'Super Admin') return false;
+    const stored = String(a.noWa || '').trim();
+    if (stored === rawInput) return true;
+    const storedWa = validateAndNormalizeWA(stored);
+    return waCheck.valid && storedWa.valid && storedWa.normalized === waCheck.normalized;
+  });
+
+  if (!matched) {
+    if (!waCheck.valid) {
+      return { status: 'error', message: waCheck.error };
+    }
+    matched = list.find(
+      (a) => (validateAndNormalizeWA(a.noWa).normalized || String(a.noWa || '').trim()) === waCheck.normalized
+    );
+  }
+
   if (!matched) {
     return {
       status: 'error',
       code: 'ADMIN_NOT_FOUND',
-      message: `Nomor ${normalizedWa} tidak terdaftar sebagai Admin atau Super Admin (Mode Lokal).`,
+      message: `Nomor ${waCheck.normalized} tidak terdaftar sebagai Admin (Mode Lokal).`,
     };
   }
   if (matched.status !== 'Aktif') {
     return {
       status: 'error',
       code: 'ADMIN_INACTIVE',
-      message: `Akses Admin untuk nomor ${normalizedWa} sedang berstatus Non Aktif.`,
+      message: `Akses Admin untuk akun ini sedang berstatus Non Aktif.`,
     };
   }
   return {
@@ -1763,21 +1779,27 @@ export async function saveAdminAkses(
   gasUrl: string,
   payload: SaveAdminAksesPayload,
   adminToken?: string
-): Promise<ApiResult<{ adminAkses: AdminAkses[] }>> {
-  const waCheck = validateAndNormalizeWA(payload.noWa);
-  if (!waCheck.valid) {
+): Promise<ApiResult<{ adminAkses: AdminAkses[]; updatedIdentifier?: string }>> {
+  const rawInput = String(payload.noWa || '').trim();
+  if (!rawInput) {
+    return { status: 'error', message: 'Nomor HP / kode akses wajib diisi.' };
+  }
+
+  const isSuper = payload.role === 'Super Admin';
+  const waCheck = validateAndNormalizeWA(rawInput);
+  if (!isSuper && !waCheck.valid) {
     return { status: 'error', message: waCheck.error };
   }
-  const normalizedWa = waCheck.normalized;
+  const savedIdentifier = waCheck.valid ? waCheck.normalized : rawInput;
 
   const url = gasUrl.trim();
   if (url) {
     try {
-      return await callGasPost<{ adminAkses: AdminAkses[] }>(url, {
+      return await callGasPost<{ adminAkses: AdminAkses[]; updatedIdentifier?: string }>(url, {
         action: 'saveAdminAkses',
         adminToken: adminToken || '',
         ...payload,
-        noWa: normalizedWa,
+        noWa: savedIdentifier,
       });
     } catch (err) {
       return {
@@ -1789,12 +1811,19 @@ export async function saveAdminAkses(
 
   const state = getLocalState();
   const list = [...(state.adminAkses || DEFAULT_ADMIN_AKSES)];
-  const targetKey = payload.originalNoWa
-    ? validateAndNormalizeWA(payload.originalNoWa).normalized || payload.originalNoWa
-    : normalizedWa;
-  const idx = list.findIndex(
-    (a) => (validateAndNormalizeWA(a.noWa).normalized || a.noWa) === targetKey
-  );
+  const rawOriginal = String(payload.originalNoWa || '').trim();
+  const origWaCheck = validateAndNormalizeWA(rawOriginal);
+  const targetKey = rawOriginal
+    ? origWaCheck.valid
+      ? origWaCheck.normalized
+      : rawOriginal
+    : savedIdentifier;
+  const idx = list.findIndex((a) => {
+    const stored = String(a.noWa || '').trim();
+    if (stored === targetKey) return true;
+    const storedWa = validateAndNormalizeWA(stored);
+    return storedWa.valid && storedWa.normalized === targetKey;
+  });
 
   if (idx >= 0 && list[idx].role === 'Super Admin' && list[idx].status === 'Aktif') {
     const stillSuper = payload.role === 'Super Admin' && payload.status === 'Aktif';
@@ -1812,7 +1841,7 @@ export async function saveAdminAkses(
   }
 
   const entry: AdminAkses = {
-    noWa: normalizedWa,
+    noWa: savedIdentifier,
     nama: payload.nama.trim(),
     role: payload.role === 'Super Admin' ? 'Super Admin' : 'Admin',
     status: normalizeStatusAktif(payload.status),
@@ -1830,7 +1859,7 @@ export async function saveAdminAkses(
   return {
     status: 'success',
     message: `Akses ${entry.role} untuk ${entry.nama} disimpan (Mode Lokal).`,
-    data: { adminAkses: list },
+    data: { adminAkses: list, updatedIdentifier: savedIdentifier },
   };
 }
 
@@ -1839,14 +1868,16 @@ export async function deleteAdminAkses(
   noWa: string,
   adminToken?: string
 ): Promise<ApiResult<{ adminAkses: AdminAkses[] }>> {
-  const normalizedWa = validateAndNormalizeWA(noWa).normalized || noWa.trim();
+  const rawTarget = String(noWa || '').trim();
+  const waCheck = validateAndNormalizeWA(rawTarget);
+  const normalizedTarget = waCheck.valid ? waCheck.normalized : rawTarget;
   const url = gasUrl.trim();
   if (url) {
     try {
       return await callGasPost<{ adminAkses: AdminAkses[] }>(url, {
         action: 'deleteAdminAkses',
         adminToken: adminToken || '',
-        noWa: normalizedWa,
+        noWa: normalizedTarget,
       });
     } catch (err) {
       return {
@@ -1858,9 +1889,13 @@ export async function deleteAdminAkses(
 
   const state = getLocalState();
   const list = [...(state.adminAkses || DEFAULT_ADMIN_AKSES)];
-  const target = list.find(
-    (a) => (validateAndNormalizeWA(a.noWa).normalized || a.noWa) === normalizedWa
-  );
+  const matchesTarget = (a: AdminAkses) => {
+    const stored = String(a.noWa || '').trim();
+    if (stored === normalizedTarget || stored === rawTarget) return true;
+    const storedWa = validateAndNormalizeWA(stored);
+    return waCheck.valid && storedWa.valid && storedWa.normalized === waCheck.normalized;
+  };
+  const target = list.find(matchesTarget);
   if (target && target.role === 'Super Admin' && target.status === 'Aktif') {
     const others = list.filter(
       (a) => a.noWa !== target.noWa && a.role === 'Super Admin' && a.status === 'Aktif'
@@ -1872,14 +1907,12 @@ export async function deleteAdminAkses(
       };
     }
   }
-  state.adminAkses = list.filter(
-    (a) => (validateAndNormalizeWA(a.noWa).normalized || a.noWa) !== normalizedWa
-  );
+  state.adminAkses = list.filter((a) => !matchesTarget(a));
   saveLocalState(state);
 
   return {
     status: 'success',
-    message: `Akses admin ${normalizedWa} berhasil dihapus (Mode Lokal).`,
+    message: `Akses admin ${normalizedTarget} berhasil dihapus (Mode Lokal).`,
     data: { adminAkses: state.adminAkses },
   };
 }

@@ -1355,6 +1355,18 @@ function normalizeAdminRole_(rawRole) {
   return 'Admin';
 }
 
+function normalizeAdminIdentifier_(raw, role) {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  const waCheck = validateAndNormalizeWA_(str);
+  if (waCheck.valid) return waCheck.normalized;
+  if (normalizeAdminRole_(role) === 'Super Admin') {
+    return str;
+  }
+  return str.replace(/\D/g, '');
+}
+
 function readAdminAksesList_(ss) {
   let sheet = ss.getSheetByName(SHEET_NAMES.AKSES_ADMIN);
   if (!sheet) {
@@ -1363,10 +1375,11 @@ function readAdminAksesList_(ss) {
   }
   if (!sheet) return [];
   return readSheetAsObjects_(sheet).map(function (row) {
+    const role = normalizeAdminRole_(row.Role);
     return {
-      noWa: safeNormalizeOrKeep_(row.No_WA),
+      noWa: normalizeAdminIdentifier_(row.No_WA, role),
       nama: String(row.Nama || '').trim(),
-      role: normalizeAdminRole_(row.Role),
+      role: role,
       status: normalizeStatusAktif_(row.Status),
       catatan: String(row.Catatan || '').trim()
     };
@@ -1449,26 +1462,38 @@ function requireAdminRole_(token, requiredRole) {
 }
 
 function handleLoginAdmin_(payload) {
-  const rawWa = String(payload.noWa || '').trim();
-  if (!rawWa) {
+  const rawInput = String(payload.noWa || '').trim();
+  if (!rawInput) {
     return { status: 'error', message: 'Masukkan nomor HP / WhatsApp terlebih dahulu.' };
-  }
-  const waCheck = validateAndNormalizeWA_(rawWa);
-  if (!waCheck.valid) {
-    return { status: 'error', message: waCheck.error };
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const aksesList = readAdminAksesList_(ss);
-  const matched = aksesList.find(function (item) {
-    return item.noWa === waCheck.normalized;
+  const waCheck = validateAndNormalizeWA_(rawInput);
+
+  // Kondisi khusus: kode akses Super Admin tidak wajib sesuai format WA (boleh 1 huruf, 1 angka, atau kode bebas)
+  let matched = aksesList.find(function (item) {
+    if (item.role !== 'Super Admin') return false;
+    if (item.noWa === rawInput) return true;
+    if (waCheck.valid && item.noWa === waCheck.normalized) return true;
+    return false;
   });
+
+  // Untuk Admin biasa: wajib memenuhi format nomor WA dan cocok dengan daftar yang didaftarkan Super Admin
+  if (!matched) {
+    if (!waCheck.valid) {
+      return { status: 'error', message: waCheck.error };
+    }
+    matched = aksesList.find(function (item) {
+      return item.noWa === waCheck.normalized;
+    });
+  }
 
   if (!matched) {
     return {
       status: 'error',
       code: 'ADMIN_NOT_FOUND',
-      message: 'Nomor ' + waCheck.normalized + ' tidak terdaftar sebagai Admin atau Super Admin. Hubungi Super Admin untuk mendaftarkan nomor Anda.'
+      message: 'Nomor ' + waCheck.normalized + ' tidak terdaftar sebagai Admin. Hubungi Super Admin untuk mendaftarkan nomor Anda.'
     };
   }
 
@@ -1476,7 +1501,7 @@ function handleLoginAdmin_(payload) {
     return {
       status: 'error',
       code: 'ADMIN_INACTIVE',
-      message: 'Akses Admin untuk nomor ' + waCheck.normalized + ' sedang berstatus Non Aktif.'
+      message: 'Akses Admin untuk akun ini sedang berstatus Non Aktif.'
     };
   }
 
@@ -4165,21 +4190,23 @@ function handleSaveAdminAkses_(payload) {
   }
 
   const rawWa = String(payload.noWa || '').trim();
-  const originalNoWa = safeNormalizeOrKeep_(payload.originalNoWa || '');
+  const rawOriginalNoWa = String(payload.originalNoWa || '').trim();
+  const origWaCheck = validateAndNormalizeWA_(rawOriginalNoWa);
+  const originalNoWa = origWaCheck.valid ? origWaCheck.normalized : rawOriginalNoWa;
   const nama = String(payload.nama || '').trim();
   const role = normalizeAdminRole_(payload.role);
   const status = normalizeStatusAktif_(payload.status || 'Aktif');
   const catatan = String(payload.catatan || '').trim();
 
   if (!rawWa || !nama) {
-    return { status: 'error', message: 'Nomor HP dan nama admin wajib diisi.' };
+    return { status: 'error', message: 'Nomor HP / kode akses dan nama admin wajib diisi.' };
   }
 
   const waCheck = validateAndNormalizeWA_(rawWa);
-  if (!waCheck.valid) {
+  if (role !== 'Super Admin' && !waCheck.valid) {
     return { status: 'error', message: waCheck.error };
   }
-  const normalizedWa = waCheck.normalized;
+  const savedIdentifier = waCheck.valid ? waCheck.normalized : rawWa;
 
   const indexMap = getHeaderIndexMap_(sheet);
   const waCol = indexMap.No_WA || 1;
@@ -4190,24 +4217,25 @@ function handleSaveAdminAkses_(payload) {
 
   const currentList = readAdminAksesList_(ss);
   const values = sheet.getDataRange().getValues();
-  const targetLookupWa = originalNoWa || normalizedWa;
+  const targetLookupId = originalNoWa || savedIdentifier;
 
   let existingRow = -1;
   let existingItem = null;
   for (let r = 1; r < values.length; r++) {
-    const rowWa = safeNormalizeOrKeep_(values[r][waCol - 1]);
-    if (rowWa === targetLookupWa) {
+    const rowRole = normalizeAdminRole_(values[r][roleCol - 1]);
+    const rowId = normalizeAdminIdentifier_(values[r][waCol - 1], rowRole);
+    if (rowId === targetLookupId || String(values[r][waCol - 1] || '').trim() === rawOriginalNoWa) {
       existingRow = r + 1;
-      existingItem = currentList.find(function (x) { return x.noWa === rowWa; }) || null;
+      existingItem = currentList.find(function (x) { return x.noWa === rowId; }) || null;
       break;
     }
   }
 
-  // Cegah duplikasi jika mengubah nomor WA ke nomor lain yang sudah ada
-  if (originalNoWa && originalNoWa !== normalizedWa) {
-    const clash = currentList.some(function (x) { return x.noWa === normalizedWa; });
+  // Cegah duplikasi jika mengubah nomor WA / kode akses ke nilai lain yang sudah ada
+  if (originalNoWa && originalNoWa !== savedIdentifier) {
+    const clash = currentList.some(function (x) { return x.noWa === savedIdentifier; });
     if (clash) {
-      return { status: 'error', message: 'Nomor HP ' + normalizedWa + ' sudah terdaftar di daftar akses admin.' };
+      return { status: 'error', message: 'Kode / nomor ' + savedIdentifier + ' sudah terdaftar di daftar akses admin.' };
     }
   }
 
@@ -4228,14 +4256,14 @@ function handleSaveAdminAkses_(payload) {
   }
 
   if (existingRow > 0) {
-    sheet.getRange(existingRow, waCol).setNumberFormat('@').setValue(normalizedWa);
+    sheet.getRange(existingRow, waCol).setNumberFormat('@').setValue(savedIdentifier);
     sheet.getRange(existingRow, namaCol).setValue(nama);
     sheet.getRange(existingRow, roleCol).setNumberFormat('@').setValue(role);
     sheet.getRange(existingRow, statusCol).setNumberFormat('@').setValue(status);
     sheet.getRange(existingRow, catatanCol).setValue(catatan);
   } else {
     appendRowByHeaderMap_(sheet, {
-      No_WA: normalizedWa,
+      No_WA: savedIdentifier,
       Nama: nama,
       Role: role,
       Status: status,
@@ -4244,11 +4272,32 @@ function handleSaveAdminAkses_(payload) {
   }
   SpreadsheetApp.flush();
 
+  // Jika Super Admin mengubah kode akses miliknya sendiri, sinkronkan sesi aktif agar tidak terputus
+  try {
+    const cleanToken = String(payload.adminToken || '').trim();
+    if (cleanToken && existingItem && existingItem.noWa !== savedIdentifier) {
+      const cache = CacheService.getScriptCache();
+      const cached = cache.get('ADM_SESS_' + cleanToken);
+      if (cached) {
+        const sessObj = JSON.parse(cached);
+        if (sessObj && sessObj.noWa === existingItem.noWa) {
+          sessObj.noWa = savedIdentifier;
+          sessObj.nama = nama;
+          sessObj.role = role;
+          cache.put('ADM_SESS_' + cleanToken, JSON.stringify(sessObj), ADMIN_SESSION_TTL_SEC);
+        }
+      }
+    }
+  } catch (sessErr) {
+    Logger.log('Info sync admin session: ' + sessErr);
+  }
+
   return {
     status: 'success',
-    message: 'Akses ' + role + ' untuk ' + nama + ' (' + normalizedWa + ') berhasil disimpan.',
+    message: 'Akses ' + role + ' untuk ' + nama + ' (' + savedIdentifier + ') berhasil disimpan.',
     data: {
-      adminAkses: readAdminAksesList_(ss)
+      adminAkses: readAdminAksesList_(ss),
+      updatedIdentifier: savedIdentifier
     }
   };
 }
@@ -4260,20 +4309,24 @@ function handleDeleteAdminAkses_(payload) {
     return { status: 'error', message: 'Sheet Akses_Admin tidak ditemukan.' };
   }
 
-  const targetWa = safeNormalizeOrKeep_(payload.noWa || '');
-  if (!targetWa) {
-    return { status: 'error', message: 'Nomor HP admin yang akan dihapus wajib diisi.' };
+  const rawTarget = String(payload.noWa || '').trim();
+  const targetWaCheck = validateAndNormalizeWA_(rawTarget);
+  const targetId = targetWaCheck.valid ? targetWaCheck.normalized : rawTarget;
+  if (!targetId) {
+    return { status: 'error', message: 'Nomor HP / kode akses admin yang akan dihapus wajib diisi.' };
   }
 
   const currentList = readAdminAksesList_(ss);
-  const targetItem = currentList.find(function (x) { return x.noWa === targetWa; });
+  const targetItem = currentList.find(function (x) {
+    return x.noWa === targetId || x.noWa === rawTarget;
+  });
   if (!targetItem) {
-    return { status: 'error', message: 'Nomor HP ' + targetWa + ' tidak ditemukan di Akses_Admin.' };
+    return { status: 'error', message: 'Akses ' + targetId + ' tidak ditemukan di Akses_Admin.' };
   }
 
   if (targetItem.role === 'Super Admin' && targetItem.status === 'Aktif') {
     const otherActiveSuper = currentList.filter(function (x) {
-      return x.noWa !== targetWa && x.role === 'Super Admin' && x.status === 'Aktif';
+      return x.noWa !== targetItem.noWa && x.role === 'Super Admin' && x.status === 'Aktif';
     });
     if (otherActiveSuper.length === 0) {
       return {
@@ -4285,14 +4338,17 @@ function handleDeleteAdminAkses_(payload) {
 
   const indexMap = getHeaderIndexMap_(sheet);
   const waCol = indexMap.No_WA || 1;
+  const roleCol = indexMap.Role || 3;
   const values = sheet.getDataRange().getValues();
   for (let r = 1; r < values.length; r++) {
-    if (safeNormalizeOrKeep_(values[r][waCol - 1]) === targetWa) {
+    const rowRole = normalizeAdminRole_(values[r][roleCol - 1]);
+    const rowId = normalizeAdminIdentifier_(values[r][waCol - 1], rowRole);
+    if (rowId === targetItem.noWa || String(values[r][waCol - 1] || '').trim() === rawTarget) {
       sheet.deleteRow(r + 1);
       SpreadsheetApp.flush();
       return {
         status: 'success',
-        message: 'Akses admin untuk ' + targetWa + ' berhasil dihapus.',
+        message: 'Akses admin untuk ' + targetItem.noWa + ' berhasil dihapus.',
         data: {
           adminAkses: readAdminAksesList_(ss)
         }
@@ -4300,7 +4356,7 @@ function handleDeleteAdminAkses_(payload) {
     }
   }
 
-  return { status: 'error', message: 'Nomor HP ' + targetWa + ' tidak ditemukan.' };
+  return { status: 'error', message: 'Akses ' + targetId + ' tidak ditemukan.' };
 }
 
 // ==================== UPLOAD GOOGLE DRIVE (BUKTI & ASET LEMBAGA) ====================

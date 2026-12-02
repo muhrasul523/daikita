@@ -6,17 +6,26 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Copy,
+  Download,
   ExternalLink,
+  FileSpreadsheet,
   Image as ImageIcon,
+  Loader2,
   Mail,
   MessageCircle,
   Play,
+  Plus,
   RefreshCw,
   Search,
   Send,
   Square,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { WILAYAH_KABUPATEN } from '../data/wilayah';
@@ -42,14 +51,22 @@ import {
   formatBulanLabel,
   formatRupiah,
   formatWADisplay,
+  formatWaLiveClean,
   getCurrentYearMonth,
   getDriveThumbnailFallback,
   normalizeDriveImageUrl,
   normalizeMinatGrup,
   normalizeStatusGrup,
   normalizeWA,
+  parseBulkManualTargets,
   renderMessageTemplate,
+  validateAndNormalizeWA,
 } from '../utils/formatters';
+import {
+  BroadcastExcelInvalidRow,
+  downloadBroadcastExcelTemplate,
+  parseBroadcastExcelFile,
+} from '../utils/broadcastExcel';
 import { PaginationBar, slicePaginated } from './PaginationBar';
 import { SearchableOption, SearchableSelect } from './SearchableSelect';
 
@@ -70,6 +87,45 @@ interface TabBroadcastProps {
 
 type BroadcastMessageKind = 'reminder' | 'daftar' | 'followup' | 'grup_wa' | 'custom';
 type QueueSortField = 'jadwal' | 'nama' | 'jenis' | 'status';
+type RecipientSourceTab = 'donatur' | 'manual';
+
+interface ManualBroadcastTarget {
+  id: string;
+  noWa: string;
+  nama: string;
+  selected: boolean;
+}
+
+interface UnifiedBroadcastRecipient {
+  key: string;
+  source: 'donatur' | 'manual';
+  donor: Donatur;
+  displayName: string;
+  cleanWa: string;
+  hasEmail: boolean;
+}
+
+function manualTargetToDonor(target: ManualBroadcastTarget, config: LembagaConfig): Donatur {
+  return {
+    idDonatur: 'MANUAL',
+    tanggalDaftar: '',
+    namaLengkap: target.nama.trim(),
+    jenisKelamin: '',
+    noWa: target.noWa,
+    email: '',
+    kabId: '',
+    domisili: '',
+    provinsi: '',
+    pulau: '',
+    nominalKomitmen: config.defaultNominal || 0,
+    tglJatuhTempo: config.defaultTglPengingat || 5,
+    metodeDaftar: 'Manual',
+    namaPerantara: '-',
+    statusAktif: 'Aktif',
+    minatGrupWa: 'Ya',
+    statusGrupWa: 'Belum Bergabung',
+  };
+}
 
 function toLocalDatetimeInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -113,6 +169,24 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [recipientTab, setRecipientTab] = useState<RecipientSourceTab>('donatur');
+  const [manualTargets, setManualTargets] = useState<ManualBroadcastTarget[]>([]);
+  const [manualInputMode, setManualInputMode] = useState<'single' | 'bulk' | 'excel'>('single');
+  const [manualWaInput, setManualWaInput] = useState('');
+  const [manualNameInput, setManualNameInput] = useState('');
+  const [manualWaError, setManualWaError] = useState('');
+  const [manualBulkInput, setManualBulkInput] = useState('');
+  const [isImportingExcel, setIsImportingExcel] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+  const [excelImportError, setExcelImportError] = useState<string | null>(null);
+  const [excelImportReport, setExcelImportReport] = useState<{
+    fileName: string;
+    added: number;
+    duplicates: number;
+    invalidRows: BroadcastExcelInvalidRow[];
+  } | null>(null);
+  const manualWaInputRef = useRef<HTMLInputElement | null>(null);
+  const excelFileInputRef = useRef<HTMLInputElement | null>(null);
   const [donorPage, setDonorPage] = useState(1);
   const [donorPageSize, setDonorPageSize] = useState<PageSizeOption>(10);
   const [queuePage, setQueuePage] = useState(1);
@@ -291,10 +365,60 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     [filteredDonors, donorPage, donorPageSize]
   );
 
+  const donorByWaMap = useMemo(() => {
+    const map = new Map<string, Donatur>();
+    donaturList.forEach((d) => {
+      const clean = normalizeWA(d.noWa);
+      if (clean && !map.has(clean)) {
+        map.set(clean, d);
+      }
+    });
+    return map;
+  }, [donaturList]);
+
   const selectedDonors = useMemo(() => {
     const idSet = new Set(selectedIds);
     return donaturList.filter((d) => idSet.has(d.idDonatur));
   }, [donaturList, selectedIds]);
+
+  const selectedManualTargets = useMemo(
+    () => manualTargets.filter((t) => t.selected),
+    [manualTargets]
+  );
+
+  const allSelectedRecipients = useMemo<UnifiedBroadcastRecipient[]>(() => {
+    const list: UnifiedBroadcastRecipient[] = [];
+    const seenWa = new Set<string>();
+
+    selectedDonors.forEach((d) => {
+      const cleanWa = normalizeWA(d.noWa) || String(d.noWa || '').replace(/\D/g, '');
+      if (cleanWa) seenWa.add(cleanWa);
+      list.push({
+        key: d.idDonatur,
+        source: 'donatur',
+        donor: d,
+        displayName: d.namaLengkap,
+        cleanWa,
+        hasEmail: Boolean(d.email),
+      });
+    });
+
+    selectedManualTargets.forEach((t) => {
+      if (seenWa.has(t.noWa)) return;
+      seenWa.add(t.noWa);
+      const donorLike = manualTargetToDonor(t, config);
+      list.push({
+        key: t.id,
+        source: 'manual',
+        donor: donorLike,
+        displayName: t.nama.trim() || t.noWa,
+        cleanWa: t.noWa,
+        hasEmail: false,
+      });
+    });
+
+    return list;
+  }, [selectedDonors, selectedManualTargets, config]);
 
   const activeTemplates = useMemo<string[]>(() => {
     switch (messageKind) {
@@ -334,29 +458,107 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     });
   };
 
-  const previewDonor: Donatur | null = useMemo(() => {
+  const previewRecipient: UnifiedBroadcastRecipient | null = useMemo(() => {
     if (previewDonorId) {
-      const found = selectedDonors.find((d) => d.idDonatur === previewDonorId);
-      if (found) return found;
+      const fromSelected = allSelectedRecipients.find((r) => r.key === previewDonorId);
+      if (fromSelected) return fromSelected;
+      const fromManual = manualTargets.find((t) => t.id === previewDonorId);
+      if (fromManual) {
+        return {
+          key: fromManual.id,
+          source: 'manual',
+          donor: manualTargetToDonor(fromManual, config),
+          displayName: fromManual.nama.trim() || fromManual.noWa,
+          cleanWa: fromManual.noWa,
+          hasEmail: false,
+        };
+      }
+      const fromDonors = donaturList.find((d) => d.idDonatur === previewDonorId);
+      if (fromDonors) {
+        return {
+          key: fromDonors.idDonatur,
+          source: 'donatur',
+          donor: fromDonors,
+          displayName: fromDonors.namaLengkap,
+          cleanWa: normalizeWA(fromDonors.noWa) || fromDonors.noWa,
+          hasEmail: Boolean(fromDonors.email),
+        };
+      }
     }
-    if (selectedDonors.length > 0) return selectedDonors[0];
-    if (filteredDonors.length > 0) return filteredDonors[0];
-    return donaturList[0] || null;
-  }, [previewDonorId, selectedDonors, filteredDonors, donaturList]);
+
+    if (recipientTab === 'manual') {
+      const firstManual = selectedManualTargets[0] || manualTargets[0];
+      if (firstManual) {
+        return {
+          key: firstManual.id,
+          source: 'manual',
+          donor: manualTargetToDonor(firstManual, config),
+          displayName: firstManual.nama.trim() || firstManual.noWa,
+          cleanWa: firstManual.noWa,
+          hasEmail: false,
+        };
+      }
+    }
+
+    if (allSelectedRecipients.length > 0) return allSelectedRecipients[0];
+    if (filteredDonors.length > 0) {
+      const d = filteredDonors[0];
+      return {
+        key: d.idDonatur,
+        source: 'donatur',
+        donor: d,
+        displayName: d.namaLengkap,
+        cleanWa: normalizeWA(d.noWa) || d.noWa,
+        hasEmail: Boolean(d.email),
+      };
+    }
+    if (manualTargets.length > 0) {
+      const t = manualTargets[0];
+      return {
+        key: t.id,
+        source: 'manual',
+        donor: manualTargetToDonor(t, config),
+        displayName: t.nama.trim() || t.noWa,
+        cleanWa: t.noWa,
+        hasEmail: false,
+      };
+    }
+    if (donaturList.length > 0) {
+      const d = donaturList[0];
+      return {
+        key: d.idDonatur,
+        source: 'donatur',
+        donor: d,
+        displayName: d.namaLengkap,
+        cleanWa: normalizeWA(d.noWa) || d.noWa,
+        hasEmail: Boolean(d.email),
+      };
+    }
+    return null;
+  }, [
+    previewDonorId,
+    recipientTab,
+    allSelectedRecipients,
+    selectedManualTargets,
+    manualTargets,
+    filteredDonors,
+    donaturList,
+    config,
+  ]);
 
   const previewIndex = useMemo(() => {
-    if (!previewDonor) return 0;
-    const idx = selectedDonors.findIndex((d) => d.idDonatur === previewDonor.idDonatur);
+    if (!previewRecipient) return 0;
+    const idx = allSelectedRecipients.findIndex((r) => r.key === previewRecipient.key);
     return idx >= 0 ? idx : 0;
-  }, [previewDonor, selectedDonors]);
+  }, [previewRecipient, allSelectedRecipients]);
 
   const previewMessageText = useMemo(() => {
-    if (!previewDonor) {
-      return 'Pilih minimal satu donatur untuk melihat pratinjau pesan.';
+    if (!previewRecipient) {
+      return 'Pilih donatur atau tambahkan nomor WA target untuk melihat pratinjau pesan.';
     }
-    return buildMessageForDonor(previewDonor, previewIndex);
+    return buildMessageForDonor(previewRecipient.donor, previewIndex);
   }, [
-    previewDonor,
+    previewRecipient,
     previewIndex,
     messageKind,
     rotateTemplates,
@@ -368,9 +570,9 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
   ]);
 
   const previewWaMeUrl = useMemo(() => {
-    if (!previewDonor) return '#';
-    return buildWaMeUrl(previewDonor.noWa, previewMessageText);
-  }, [previewDonor, previewMessageText]);
+    if (!previewRecipient) return '#';
+    return buildWaMeUrl(previewRecipient.cleanWa, previewMessageText);
+  }, [previewRecipient, previewMessageText]);
 
   const handleToggleDonor = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -385,6 +587,230 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     setSelectedIds([]);
   };
 
+  const handleManualWaInputChange = (rawVal: string) => {
+    setManualWaError('');
+    // Jika pengguna menempel beberapa baris sekaligus di kotak nomor, alihkan otomatis ke mode Tempel Banyak
+    if (rawVal.includes('\n')) {
+      setManualBulkInput((prev) => (prev ? `${prev}\n${rawVal}` : rawVal));
+      setManualInputMode('bulk');
+      setManualWaInput('');
+      return;
+    }
+    const cleaned = formatWaLiveClean(rawVal);
+    setManualWaInput(cleaned);
+  };
+
+  const handleManualWaBlur = () => {
+    if (!manualWaInput.trim()) return;
+    const check = validateAndNormalizeWA(manualWaInput);
+    if (check.valid) {
+      setManualWaInput(check.normalized);
+      setManualWaError('');
+    }
+  };
+
+  const handleAddSingleManualTarget = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const check = validateAndNormalizeWA(manualWaInput);
+    if (!check.valid) {
+      setManualWaError(check.error || 'Nomor WhatsApp tidak valid.');
+      return;
+    }
+    const cleanWa = check.normalized;
+    const cleanName = manualNameInput.trim();
+    const existingIdx = manualTargets.findIndex((t) => t.noWa === cleanWa);
+
+    if (existingIdx >= 0) {
+      if (cleanName && !manualTargets[existingIdx].nama) {
+        setManualTargets((prev) =>
+          prev.map((item, idx) =>
+            idx === existingIdx ? { ...item, nama: cleanName, selected: true } : item
+          )
+        );
+        setManualWaInput('');
+        setManualNameInput('');
+        setManualWaError('');
+        setPreviewDonorId(manualTargets[existingIdx].id);
+        onNotify('info', `Nomor ${cleanWa} sudah ada — nama diperbarui menjadi ${cleanName}.`);
+      } else {
+        setManualWaError(`Nomor ${cleanWa} sudah ada di daftar target manual.`);
+      }
+      return;
+    }
+
+    const newTarget: ManualBroadcastTarget = {
+      id: `MANUAL-${cleanWa}`,
+      noWa: cleanWa,
+      nama: cleanName,
+      selected: true,
+    };
+    setManualTargets((prev) => [...prev, newTarget]);
+    setManualWaInput('');
+    setManualNameInput('');
+    setManualWaError('');
+    setPreviewDonorId(newTarget.id);
+    window.setTimeout(() => {
+      manualWaInputRef.current?.focus();
+    }, 0);
+  };
+
+  const handleAddBulkManualTargets = () => {
+    if (!manualBulkInput.trim()) {
+      onNotify('error', 'Masukkan minimal 1 nomor WhatsApp terlebih dahulu.');
+      return;
+    }
+    const { validItems, invalidLines } = parseBulkManualTargets(manualBulkInput);
+    if (validItems.length === 0) {
+      onNotify(
+        'error',
+        'Tidak ada nomor WA valid yang terbaca.',
+        'Contoh format: 0812-3456-7890 atau +62 812 3456 7890, Ahmad Fauzi'
+      );
+      return;
+    }
+
+    const existingWaSet = new Set(manualTargets.map((t) => t.noWa));
+    const toAppend: ManualBroadcastTarget[] = [];
+    let duplicateCount = 0;
+
+    validItems.forEach((item) => {
+      if (existingWaSet.has(item.noWa)) {
+        duplicateCount += 1;
+        return;
+      }
+      existingWaSet.add(item.noWa);
+      toAppend.push({
+        id: `MANUAL-${item.noWa}`,
+        noWa: item.noWa,
+        nama: item.nama,
+        selected: true,
+      });
+    });
+
+    if (toAppend.length > 0) {
+      setManualTargets((prev) => [...prev, ...toAppend]);
+      setPreviewDonorId(toAppend[0].id);
+    }
+
+    if (invalidLines.length > 0) {
+      setManualBulkInput(invalidLines.join('\n'));
+    } else {
+      setManualBulkInput('');
+    }
+
+    const parts: string[] = [`${toAppend.length} nomor ditambahkan`];
+    if (duplicateCount > 0) parts.push(`${duplicateCount} duplikat dilewati`);
+    if (invalidLines.length > 0) parts.push(`${invalidLines.length} baris tidak valid tersisa di kotak`);
+    onNotify(toAppend.length > 0 ? 'success' : 'info', 'Impor target manual selesai', parts.join(' · '));
+  };
+
+  const handleDownloadExcelTemplate = async () => {
+    setIsDownloadingTemplate(true);
+    try {
+      await downloadBroadcastExcelTemplate();
+      onNotify(
+        'success',
+        'Template Excel berhasil diunduh',
+        'Isi Kolom A dengan Nomor WA dan Kolom B dengan Nama (opsional) mulai baris ke-2.'
+      );
+    } catch (err) {
+      onNotify(
+        'error',
+        'Gagal membuat template Excel',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
+  };
+
+  const handleExcelFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset value supaya file yang sama bisa dipilih ulang jika diperbaiki
+    e.target.value = '';
+    if (!file) return;
+
+    setExcelImportError(null);
+    setExcelImportReport(null);
+    setIsImportingExcel(true);
+
+    try {
+      const parsed = await parseBroadcastExcelFile(file);
+      const existingWaSet = new Set(manualTargets.map((t) => t.noWa));
+      const toAppend: ManualBroadcastTarget[] = [];
+      let duplicateExistingCount = 0;
+
+      parsed.validItems.forEach((item) => {
+        if (existingWaSet.has(item.noWa)) {
+          duplicateExistingCount += 1;
+          return;
+        }
+        existingWaSet.add(item.noWa);
+        toAppend.push({
+          id: `MANUAL-${item.noWa}`,
+          noWa: item.noWa,
+          nama: item.nama,
+          selected: true,
+        });
+      });
+
+      if (toAppend.length > 0) {
+        setManualTargets((prev) => [...prev, ...toAppend]);
+        setPreviewDonorId(toAppend[0].id);
+      }
+
+      const totalDuplicates = parsed.duplicateInFileCount + duplicateExistingCount;
+      setExcelImportReport({
+        fileName: file.name,
+        added: toAppend.length,
+        duplicates: totalDuplicates,
+        invalidRows: parsed.invalidRows,
+      });
+
+      const summaryParts: string[] = [`${toAppend.length} nomor ditambahkan`];
+      if (totalDuplicates > 0) summaryParts.push(`${totalDuplicates} duplikat dilewati`);
+      if (parsed.invalidRows.length > 0) {
+        summaryParts.push(`${parsed.invalidRows.length} baris tidak valid`);
+      }
+
+      onNotify(
+        toAppend.length > 0 ? 'success' : 'info',
+        'Import Excel selesai',
+        summaryParts.join(' · ')
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca file Excel.';
+      setExcelImportError(msg);
+      onNotify('error', 'Import Excel ditolak', msg);
+    } finally {
+      setIsImportingExcel(false);
+    }
+  };
+
+  const handleToggleManualTarget = (id: string) => {
+    setManualTargets((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, selected: !t.selected } : t))
+    );
+  };
+
+  const handleUpdateManualTargetName = (id: string, nama: string) => {
+    setManualTargets((prev) => prev.map((t) => (t.id === id ? { ...t, nama } : t)));
+  };
+
+  const handleRemoveManualTarget = (id: string) => {
+    setManualTargets((prev) => prev.filter((t) => t.id !== id));
+    if (previewDonorId === id) setPreviewDonorId('');
+  };
+
+  const handleSelectAllManual = () => {
+    setManualTargets((prev) => prev.map((t) => ({ ...t, selected: true })));
+  };
+
+  const handleClearManualTargets = () => {
+    setManualTargets([]);
+    if (previewDonorId.startsWith('MANUAL-')) setPreviewDonorId('');
+  };
+
   const handleKindChange = (kind: BroadcastMessageKind) => {
     setMessageKind(kind);
     setFixedTemplateIdx(0);
@@ -396,22 +822,22 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
   };
 
   const handleCopyPreviewText = async () => {
-    if (!previewDonor) return;
+    if (!previewRecipient) return;
     try {
       await navigator.clipboard.writeText(previewMessageText);
       setCopiedPreview(true);
-      onNotify('success', `Teks pesan untuk ${previewDonor.namaLengkap} disalin`);
+      onNotify('success', `Teks pesan untuk ${previewRecipient.displayName} disalin`);
       setTimeout(() => setCopiedPreview(false), 2000);
     } catch {
       onNotify('error', 'Gagal menyalin teks pesan.');
     }
   };
 
-  const handleCopyRowText = async (d: Donatur, idx: number) => {
+  const handleCopyRowText = async (d: Donatur, idx: number, fallbackLabel?: string) => {
     const text = buildMessageForDonor(d, idx);
     try {
       await navigator.clipboard.writeText(text);
-      onNotify('success', `Teks untuk ${d.namaLengkap} disalin`);
+      onNotify('success', `Teks untuk ${d.namaLengkap || fallbackLabel || d.noWa} disalin`);
     } catch {
       onNotify('error', 'Gagal menyalin teks.');
     }
@@ -439,8 +865,8 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
 
   // Opsi 1: Kirim Otomatis via Broadcast (Live dengan jeda/delay atau Terjadwal di Server)
   const handleStartBroadcast = async () => {
-    if (selectedDonors.length === 0) {
-      onNotify('error', 'Pilih minimal 1 donatur penerima terlebih dahulu.');
+    if (allSelectedRecipients.length === 0) {
+      onNotify('error', 'Pilih minimal 1 donatur atau tambahkan minimal 1 nomor WA target terlebih dahulu.');
       return;
     }
 
@@ -455,13 +881,13 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
         return;
       }
 
-      const items: ScheduleBroadcastItemPayload[] = selectedDonors.map((donor, idx) => {
+      const items: ScheduleBroadcastItemPayload[] = allSelectedRecipients.map((recipient, idx) => {
         const sendAt = new Date(startDt.getTime() + idx * safeDelay * 1000);
         return {
-          idDonatur: donor.idDonatur,
-          namaDonatur: donor.namaLengkap,
-          noWa: donor.noWa,
-          isiPesan: buildMessageForDonor(donor, idx),
+          idDonatur: recipient.source === 'manual' ? 'MANUAL' : recipient.donor.idDonatur,
+          namaDonatur: recipient.displayName,
+          noWa: recipient.cleanWa,
+          isiPesan: buildMessageForDonor(recipient.donor, idx),
           mediaUrl,
           jadwalKirim: formatServerScheduleStr(sendAt),
           jenisPesan,
@@ -473,6 +899,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
       setIsScheduling(false);
       if (ok) {
         setSelectedIds([]);
+        setManualTargets((prev) => prev.filter((t) => !t.selected));
       }
       return;
     }
@@ -494,24 +921,25 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     let sent = 0;
     let failed = 0;
 
-    for (let i = 0; i < selectedDonors.length; i++) {
+    for (let i = 0; i < allSelectedRecipients.length; i++) {
       if (stopLiveRef.current) break;
 
-      const donor = selectedDonors[i];
+      const recipient = allSelectedRecipients[i];
+      const donor = recipient.donor;
       const msgText = buildMessageForDonor(donor, i);
 
       setLiveProgress({
         current: i + 1,
-        total: selectedDonors.length,
+        total: allSelectedRecipients.length,
         sent,
         failed,
-        currentName: donor.namaLengkap,
+        currentName: recipient.displayName,
         countdownSec: 0,
       });
 
       let emailSubject: string | undefined;
       let emailBody: string | undefined;
-      if (alsoSendEmail && donor.email) {
+      if (alsoSendEmail && recipient.hasEmail && donor.email) {
         const tplEmail =
           messageKind === 'daftar' ? config.emailTemplateDaftar : config.emailTemplateReminder;
         emailSubject = renderMessageTemplate(tplEmail.subject, donor, config, {
@@ -524,14 +952,14 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
       }
 
       const res = await onSendBroadcastSingle({
-        idDonatur: donor.idDonatur,
-        namaDonatur: donor.namaLengkap,
-        noWa: donor.noWa,
-        email: donor.email,
+        idDonatur: recipient.source === 'manual' ? 'MANUAL' : donor.idDonatur,
+        namaDonatur: recipient.displayName,
+        noWa: recipient.cleanWa,
+        email: recipient.hasEmail ? donor.email : undefined,
         messageText: msgText,
         mediaUrl,
         jenisPesan,
-        sendEmailReminder: Boolean(alsoSendEmail && donor.email),
+        sendEmailReminder: Boolean(alsoSendEmail && recipient.hasEmail && donor.email),
         emailSubject,
         emailBody,
       });
@@ -541,8 +969,8 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
 
       setLiveLogs((prev) => [
         {
-          idDonatur: donor.idDonatur,
-          nama: donor.namaLengkap,
+          idDonatur: recipient.key,
+          nama: recipient.displayName,
           ok: res.ok,
           detail: res.emailDetail ? `${res.detail} · Email: ${res.emailDetail}` : res.detail,
         },
@@ -551,23 +979,23 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
 
       setLiveProgress({
         current: i + 1,
-        total: selectedDonors.length,
+        total: allSelectedRecipients.length,
         sent,
         failed,
-        currentName: donor.namaLengkap,
-        countdownSec: i < selectedDonors.length - 1 ? safeDelay : 0,
+        currentName: recipient.displayName,
+        countdownSec: i < allSelectedRecipients.length - 1 ? safeDelay : 0,
       });
 
       // Countdown jeda antar pesan sebelum penerima berikutnya
-      if (i < selectedDonors.length - 1 && !stopLiveRef.current) {
+      if (i < allSelectedRecipients.length - 1 && !stopLiveRef.current) {
         for (let s = safeDelay; s > 0; s--) {
           if (stopLiveRef.current) break;
           setLiveProgress({
             current: i + 1,
-            total: selectedDonors.length,
+            total: allSelectedRecipients.length,
             sent,
             failed,
-            currentName: donor.namaLengkap,
+            currentName: recipient.displayName,
             countdownSec: s,
           });
           await new Promise((resolve) => window.setTimeout(resolve, 1000));
@@ -663,7 +1091,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
             Pusat Broadcast &amp; Pengingat Donatur
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 safe-wrap">
-            Kirim pesan ke 1 orang (personal) atau beberapa donatur sekaligus dengan rotasi
+            Kirim pesan ke donatur terdaftar maupun nomor WA baru (belum disave) dengan rotasi
             template, jeda antar pesan, jadwal otomatis, salin teks, atau buka link{' '}
             <code className="font-mono text-xs">wa.me</code>.
           </p>
@@ -682,256 +1110,687 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* KIRI: Pemilihan Penerima Donatur */}
+        {/* KIRI: Pemilihan Penerima (Donatur Terdaftar & Nomor Baru / Manual) */}
         <section className="lg:col-span-6 glass-surface rounded-3xl overflow-hidden min-w-0">
           <div className="p-5 border-b border-slate-200/70 dark:border-slate-700/70 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  1. Pilih Penerima Donatur
+                  1. Pilih Penerima Broadcast
                 </h2>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                  Tampil {filteredDonors.length} donatur · Terpilih{' '}
+                  Total terpilih{' '}
                   <strong className="text-emerald-700 dark:text-emerald-300">
-                    {selectedDonors.length}
+                    {allSelectedRecipients.length}
                   </strong>
+                  {selectedDonors.length > 0 || selectedManualTargets.length > 0
+                    ? ` (${selectedDonors.length} donatur · ${selectedManualTargets.length} nomor manual)`
+                    : ' · pilih donatur atau tambah nomor WA langsung'}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleSelectAllFiltered}
-                  className="rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
-                >
-                  Pilih Semua ({filteredDonors.length})
-                </button>
-                {selectedIds.length > 0 && (
+              {recipientTab === 'donatur' ? (
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={handleClearSelection}
-                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                    onClick={handleSelectAllFiltered}
+                    className="rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
                   >
-                    Bersihkan
+                    Pilih Semua ({filteredDonors.length})
                   </button>
-                )}
-              </div>
+                  {selectedIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearSelection}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                    >
+                      Bersihkan
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  {manualTargets.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleSelectAllManual}
+                        className="rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+                      >
+                        Centang Semua ({manualTargets.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearManualTargets}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                      >
+                        Hapus Semua
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama donatur, nomor WA, ID, atau domisili..."
-                className="w-full rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white/90 dark:bg-slate-900/85 pl-10 pr-4 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-              />
+            {/* Switcher Sumber Penerima: Donatur Terdaftar vs Nomor Baru / Manual */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 p-1">
+              <button
+                type="button"
+                onClick={() => setRecipientTab('donatur')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  recipientTab === 'donatur'
+                    ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Donatur Terdaftar</span>
+                <span className="rounded-md bg-emerald-100/90 dark:bg-emerald-900/70 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
+                  {selectedDonors.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecipientTab('manual')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  recipientTab === 'manual'
+                    ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Nomor Baru / Manual</span>
+                <span className="rounded-md bg-sky-100/90 dark:bg-sky-900/70 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:text-sky-200 tabular-nums">
+                  {selectedManualTargets.length}
+                </span>
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
-                {(['Belum Bayar', 'Menunggu Verifikasi', 'Lunas', 'Semua'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setBayarFilter(st)}
-                    className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      bayarFilter === st
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {st === 'Menunggu Verifikasi' ? 'Pending' : st}
-                  </button>
-                ))}
-              </div>
+            {recipientTab === 'donatur' ? (
+              <>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama donatur, nomor WA, ID, atau domisili..."
+                    className="w-full rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white/90 dark:bg-slate-900/85 pl-10 pr-4 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
 
-              <div className="flex gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
-                {(['Aktif', 'Non Aktif', 'Semua'] as const).map((ak) => (
-                  <button
-                    key={ak}
-                    type="button"
-                    onClick={() => setAktifFilter(ak)}
-                    className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      aktifFilter === ak
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {ak}
-                  </button>
-                ))}
-              </div>
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
+                    {(['Belum Bayar', 'Menunggu Verifikasi', 'Lunas', 'Semua'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setBayarFilter(st)}
+                        className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          bayarFilter === st
+                            ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {st === 'Menunggu Verifikasi' ? 'Pending' : st}
+                      </button>
+                    ))}
+                  </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <SearchableSelect
-                ariaLabel="Filter tanggal pengingat"
-                options={tglOptions}
-                value={tglFilter}
-                onChange={(v) => setTglFilter(v || 'Semua')}
-                compact
-              />
-              <SearchableSelect
-                ariaLabel="Filter pulau"
-                options={pulauOptions}
-                value={pulauFilter}
-                onChange={(v) => {
-                  setPulauFilter(v);
-                  setProvinsiFilter('');
-                }}
-                allowClear
-                compact
-                placeholder="Pulau: Semua"
-              />
-              <SearchableSelect
-                ariaLabel="Filter provinsi"
-                options={provinsiOptions}
-                value={provinsiFilter}
-                onChange={(v) => setProvinsiFilter(v)}
-                allowClear
-                compact
-                placeholder="Provinsi: Semua"
-              />
-            </div>
+                  <div className="flex gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
+                    {(['Aktif', 'Non Aktif', 'Semua'] as const).map((ak) => (
+                      <button
+                        key={ak}
+                        type="button"
+                        onClick={() => setAktifFilter(ak)}
+                        className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          aktifFilter === ak
+                            ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {ak}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
-                {(['Semua', 'Laki-laki', 'Perempuan'] as const).map((g) => (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => setGenderFilter(g)}
-                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
-                      genderFilter === g
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {g === 'Semua' ? 'Semua Gender' : g}
-                  </button>
-                ))}
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <SearchableSelect
+                    ariaLabel="Filter tanggal pengingat"
+                    options={tglOptions}
+                    value={tglFilter}
+                    onChange={(v) => setTglFilter(v || 'Semua')}
+                    compact
+                  />
+                  <SearchableSelect
+                    ariaLabel="Filter pulau"
+                    options={pulauOptions}
+                    value={pulauFilter}
+                    onChange={(v) => {
+                      setPulauFilter(v);
+                      setProvinsiFilter('');
+                    }}
+                    allowClear
+                    compact
+                    placeholder="Pulau: Semua"
+                  />
+                  <SearchableSelect
+                    ariaLabel="Filter provinsi"
+                    options={provinsiOptions}
+                    value={provinsiFilter}
+                    onChange={(v) => setProvinsiFilter(v)}
+                    allowClear
+                    compact
+                    placeholder="Provinsi: Semua"
+                  />
+                </div>
 
-              <div className="inline-flex gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
-                {(['Semua', 'Minat Belum Gabung', 'Sudah Bergabung'] as const).map((gr) => (
-                  <button
-                    key={gr}
-                    type="button"
-                    onClick={() => setGrupFilter(gr)}
-                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
-                      grupFilter === gr
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {gr === 'Semua' ? 'Grup: Semua' : gr}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
+                    {(['Semua', 'Laki-laki', 'Perempuan'] as const).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setGenderFilter(g)}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                          genderFilter === g
+                            ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {g === 'Semua' ? 'Semua Gender' : g}
+                      </button>
+                    ))}
+                  </div>
 
-          {/* Daftar Checklist Donatur */}
-          <div className="max-h-[480px] overflow-y-auto clean-scroll divide-y divide-slate-200/70 dark:divide-slate-700/70">
-            {filteredDonors.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                Tidak ada donatur yang cocok dengan filter di atas.
-              </div>
+                  <div className="inline-flex gap-1 rounded-xl bg-slate-100/85 dark:bg-slate-800/80 p-1">
+                    {(['Semua', 'Minat Belum Gabung', 'Sudah Bergabung'] as const).map((gr) => (
+                      <button
+                        key={gr}
+                        type="button"
+                        onClick={() => setGrupFilter(gr)}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                          grupFilter === gr
+                            ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {gr === 'Semua' ? 'Grup: Semua' : gr}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
             ) : (
-              paginatedDonors.items.map((d, idx) => {
-                const absoluteIdx = paginatedDonors.startIndex + idx;
-                const checked = selectedIds.includes(d.idDonatur);
-                const st = donorStatusMap.get(d.idDonatur) || 'Belum Bayar';
-                const rowMsg = buildMessageForDonor(d, absoluteIdx);
-                const rowWaMe = buildWaMeUrl(d.noWa, rowMsg);
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 safe-wrap">
+                    Kirim ke nomor WA yang belum terdaftar/disave. Nomor otomatis diformat bersih ke{' '}
+                    <code className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                      628xxxx
+                    </code>{' '}
+                    tanpa spasi, tanda +, atau garis datar.
+                  </p>
+                  <div className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 p-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setManualInputMode('single')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        manualInputMode === 'single'
+                          ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Tambah 1 per 1</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setManualInputMode('bulk')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        manualInputMode === 'bulk'
+                          ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <ClipboardList className="h-3 w-3" />
+                      <span>Tempel Banyak</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualInputMode('excel');
+                        setExcelImportError(null);
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        manualInputMode === 'excel'
+                          ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <FileSpreadsheet className="h-3 w-3" />
+                      <span>Import Excel</span>
+                    </button>
+                  </div>
+                </div>
 
-                return (
-                  <div
-                    key={d.idDonatur}
-                    className={`px-4 py-3 flex items-start justify-between gap-3 transition-colors ${
-                      checked
-                        ? 'bg-emerald-50/75 dark:bg-emerald-950/40'
-                        : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
-                    }`}
+                {manualInputMode === 'single' ? (
+                  <form
+                    onSubmit={handleAddSingleManualTarget}
+                    className="rounded-2xl border border-slate-200/85 dark:border-slate-700/85 bg-slate-50/75 dark:bg-slate-800/45 p-3.5 space-y-2.5"
                   >
-                    <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => handleToggleDonor(d.idDonatur)}
-                        className="mt-1 rounded accent-emerald-600 shrink-0 cursor-pointer"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100 safe-wrap">
-                          {d.namaLengkap}
-                        </p>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums safe-wrap">
-                          {formatWADisplay(d.noWa)} · {formatRupiah(d.nominalKomitmen)} · Tgl{' '}
-                          {d.tglJatuhTempo}
-                        </p>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 safe-wrap">
-                          <span
-                            className={
-                              st === 'Lunas'
-                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                                : st === 'Menunggu Verifikasi'
-                                ? 'text-amber-700 dark:text-amber-400 font-semibold'
-                                : 'text-rose-700 dark:text-rose-400 font-semibold'
-                            }
-                          >
-                            {st}
-                          </span>
-                          {d.domisili ? ` · ${d.domisili}` : ''}
-                          {d.email ? ` · Email ada` : ''}
-                        </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      <div className="sm:col-span-6">
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          Nomor WhatsApp <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          ref={manualWaInputRef}
+                          type="tel"
+                          inputMode="tel"
+                          value={manualWaInput}
+                          onChange={(e) => handleManualWaInputChange(e.target.value)}
+                          onBlur={handleManualWaBlur}
+                          placeholder="0812-3456-7890 atau +62 812..."
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
                       </div>
-                    </label>
+                      <div className="sm:col-span-6">
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          Nama untuk {'{nama}'}{' '}
+                          <span className="font-normal text-slate-400">(opsional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={manualNameInput}
+                          onChange={(e) => setManualNameInput(e.target.value)}
+                          placeholder="Kosongkan jika tanpa nama"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] min-w-0">
+                        {manualWaError ? (
+                          <span className="font-medium text-rose-600 dark:text-rose-400">
+                            {manualWaError}
+                          </span>
+                        ) : manualWaInput ? (
+                          (() => {
+                            const previewCheck = validateAndNormalizeWA(manualWaInput);
+                            return previewCheck.valid ? (
+                              <span className="text-emerald-700 dark:text-emerald-300 font-mono tabular-nums">
+                                Format bersih: <strong>{previewCheck.normalized}</strong>
+                              </span>
+                            ) : (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                Ketik nomor WA — otomatis bersih menjadi 628xxxx
+                              </span>
+                            );
+                          })()
+                        ) : (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            Tekan Enter atau klik Tambah untuk menambah 1, 2, 3, 4+ target.
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                        <span>Tambah Target</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : manualInputMode === 'bulk' ? (
+                  <div className="rounded-2xl border border-slate-200/85 dark:border-slate-700/85 bg-slate-50/75 dark:bg-slate-800/45 p-3.5 space-y-2.5">
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      Tempel Daftar Nomor WA (1 baris per nomor, boleh sertakan nama opsional)
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={manualBulkInput}
+                      onChange={(e) => setManualBulkInput(e.target.value)}
+                      placeholder={
+                        '0812-3456-7890\n+62 813 9876 5432, Ahmad Fauzi\nSiti Rahma - 0852 1122 3344'
+                      }
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono leading-relaxed text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Mendukung salin-tempel dari WhatsApp, Excel, atau Google Sheets.
+                      </span>
                       <button
                         type="button"
-                        onClick={() => setPreviewDonorId(d.idDonatur)}
-                        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:border-emerald-300 cursor-pointer"
-                        title="Lihat pratinjau pesan donatur ini"
+                        onClick={handleAddBulkManualTargets}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Pratinjau
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                        <span>Tambahkan ke Daftar</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyRowText(d, absoluteIdx)}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-emerald-700 cursor-pointer"
-                        title="Salin teks pesan donatur ini"
-                      >
-                        <Copy className="h-3 w-3" />
-                      </button>
-                      <a
-                        href={rowWaMe}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
-                        title="Buka link wa.me di tab baru"
-                      >
-                        <MessageCircle className="h-3 w-3" />
-                      </a>
                     </div>
                   </div>
-                );
-              })
+                ) : (
+                  <div className="rounded-2xl border border-slate-200/85 dark:border-slate-700/85 bg-slate-50/75 dark:bg-slate-800/45 p-3.5 space-y-3">
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Import Massal dari File Excel (.xlsx)
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
+                        Format wajib: <strong>Baris 1 adalah header</strong>, data dimulai dari{' '}
+                        <strong>Baris 2</strong> dengan <strong>Kolom A = Nomor WA</strong> dan{' '}
+                        <strong>Kolom B = Nama (opsional untuk {'{nama}'})</strong>. Hanya menerima
+                        file <strong>Excel (.xlsx)</strong> — bukan Word, PDF, atau CSV.
+                      </p>
+                    </div>
+
+                    <input
+                      ref={excelFileInputRef}
+                      type="file"
+                      accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                      onChange={(e) => void handleExcelFileSelected(e)}
+                      className="hidden"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isImportingExcel}
+                        onClick={() => excelFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        {isImportingExcel ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {isImportingExcel ? 'Membaca File Excel...' : 'Import Massal Excel (.xlsx)'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isDownloadingTemplate}
+                        onClick={() => void handleDownloadExcelTemplate()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        {isDownloadingTemplate ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>Download Template Excel</span>
+                      </button>
+                    </div>
+
+                    {excelImportError && (
+                      <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/90 dark:bg-rose-950/50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:text-rose-200 safe-wrap">
+                        {excelImportError}
+                      </div>
+                    )}
+
+                    {excelImportReport && (
+                      <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/70 bg-white/90 dark:bg-slate-900/75 px-3 py-2.5 space-y-1.5 text-[11px]">
+                        <p className="font-semibold text-slate-800 dark:text-slate-100 safe-wrap">
+                          Hasil Import: <span className="font-mono">{excelImportReport.fileName}</span>
+                        </p>
+                        <p className="text-slate-600 dark:text-slate-300 tabular-nums">
+                          Ditambahkan: <strong className="text-emerald-700 dark:text-emerald-400">{excelImportReport.added}</strong>
+                          {excelImportReport.duplicates > 0 && (
+                            <> · Duplikat dilewati: <strong>{excelImportReport.duplicates}</strong></>
+                          )}
+                          {excelImportReport.invalidRows.length > 0 && (
+                            <>
+                              {' '}· Baris tidak valid:{' '}
+                              <strong className="text-rose-600 dark:text-rose-400">
+                                {excelImportReport.invalidRows.length}
+                              </strong>
+                            </>
+                          )}
+                        </p>
+                        {excelImportReport.invalidRows.length > 0 && (
+                          <div className="max-h-24 overflow-y-auto clean-scroll pt-1 border-t border-slate-200/70 dark:border-slate-700/70 space-y-0.5 text-[10px] text-rose-700 dark:text-rose-300">
+                            {excelImportReport.invalidRows.slice(0, 10).map((row) => (
+                              <p key={row.rowNumber}>
+                                Baris {row.rowNumber} ({row.rawValue}): {row.reason}
+                              </p>
+                            ))}
+                            {excelImportReport.invalidRows.length > 10 && (
+                              <p className="text-slate-500">
+                                ...dan {excelImportReport.invalidRows.length - 10} baris tidak valid lainnya.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
-          {filteredDonors.length > 0 && (
-            <PaginationBar
-              totalItems={filteredDonors.length}
-              currentPage={paginatedDonors.safePage}
-              pageSize={donorPageSize}
-              onPageChange={setDonorPage}
-              onPageSizeChange={(next) => {
-                setDonorPageSize(next);
-                setDonorPage(1);
-              }}
-              itemLabel="donatur"
-            />
+
+          {/* Daftar Checklist Penerima */}
+          {recipientTab === 'donatur' ? (
+            <>
+              <div className="max-h-[480px] overflow-y-auto clean-scroll divide-y divide-slate-200/70 dark:divide-slate-700/70">
+                {filteredDonors.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    Tidak ada donatur yang cocok dengan filter di atas.
+                  </div>
+                ) : (
+                  paginatedDonors.items.map((d, idx) => {
+                    const absoluteIdx = paginatedDonors.startIndex + idx;
+                    const checked = selectedIds.includes(d.idDonatur);
+                    const st = donorStatusMap.get(d.idDonatur) || 'Belum Bayar';
+                    const rowMsg = buildMessageForDonor(d, absoluteIdx);
+                    const rowWaMe = buildWaMeUrl(d.noWa, rowMsg);
+
+                    return (
+                      <div
+                        key={d.idDonatur}
+                        className={`px-4 py-3 flex items-start justify-between gap-3 transition-colors ${
+                          checked
+                            ? 'bg-emerald-50/75 dark:bg-emerald-950/40'
+                            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleToggleDonor(d.idDonatur)}
+                            className="mt-1 rounded accent-emerald-600 shrink-0 cursor-pointer"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 safe-wrap">
+                              {d.namaLengkap}
+                            </p>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums safe-wrap">
+                              {formatWADisplay(d.noWa)} · {formatRupiah(d.nominalKomitmen)} · Tgl{' '}
+                              {d.tglJatuhTempo}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 safe-wrap">
+                              <span
+                                className={
+                                  st === 'Lunas'
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                    : st === 'Menunggu Verifikasi'
+                                    ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                    : 'text-rose-700 dark:text-rose-400 font-semibold'
+                                }
+                              >
+                                {st}
+                              </span>
+                              {d.domisili ? ` · ${d.domisili}` : ''}
+                              {d.email ? ` · Email ada` : ''}
+                            </p>
+                          </div>
+                        </label>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDonorId(d.idDonatur)}
+                            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:border-emerald-300 cursor-pointer"
+                            title="Lihat pratinjau pesan donatur ini"
+                          >
+                            Pratinjau
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyRowText(d, absoluteIdx)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-emerald-700 cursor-pointer"
+                            title="Salin teks pesan donatur ini"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                          <a
+                            href={rowWaMe}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                            title="Buka link wa.me di tab baru"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              {filteredDonors.length > 0 && (
+                <PaginationBar
+                  totalItems={filteredDonors.length}
+                  currentPage={paginatedDonors.safePage}
+                  pageSize={donorPageSize}
+                  onPageChange={setDonorPage}
+                  onPageSizeChange={(next) => {
+                    setDonorPageSize(next);
+                    setDonorPage(1);
+                  }}
+                  itemLabel="donatur"
+                />
+              )}
+            </>
+          ) : (
+            <div className="max-h-[480px] overflow-y-auto clean-scroll divide-y divide-slate-200/70 dark:divide-slate-700/70">
+              {manualTargets.length === 0 ? (
+                <div className="p-8 text-center space-y-1">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Belum ada nomor WA manual ditambahkan.
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Masukkan nomor WA pada formulir di atas (nama bersifat opsional untuk{' '}
+                    <code className="font-mono">{'{nama}'}</code>), lalu kirim broadcast langsung
+                    tanpa harus terdaftar sebagai donatur.
+                  </p>
+                </div>
+              ) : (
+                manualTargets.map((target, idx) => {
+                  const donorLike = manualTargetToDonor(target, config);
+                  const matchedMaster = donorByWaMap.get(target.noWa);
+                  const rowMsg = buildMessageForDonor(donorLike, idx);
+                  const rowWaMe = buildWaMeUrl(target.noWa, rowMsg);
+
+                  return (
+                    <div
+                      key={target.id}
+                      className={`px-4 py-3 flex items-start justify-between gap-3 transition-colors ${
+                        target.selected
+                          ? 'bg-emerald-50/75 dark:bg-emerald-950/40'
+                          : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <input
+                          type="checkbox"
+                          checked={target.selected}
+                          onChange={() => handleToggleManualTarget(target.id)}
+                          aria-label={`Pilih nomor ${target.noWa}`}
+                          className="mt-1.5 rounded accent-emerald-600 shrink-0 cursor-pointer"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                              {target.noWa}
+                            </span>
+                            {matchedMaster && (
+                              <span className="rounded-md bg-amber-100/90 dark:bg-amber-900/50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                                Terdaftar: {matchedMaster.namaLengkap}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={target.nama}
+                              onChange={(e) =>
+                                handleUpdateManualTargetName(target.id, e.target.value)
+                              }
+                              placeholder="Nama opsional untuk {nama} (kosong = Sahabat Kebaikan)"
+                              className="w-full max-w-xs rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/90 dark:bg-slate-900/85 px-2.5 py-1 text-[11px] text-slate-800 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                            />
+                            {matchedMaster && !target.nama && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateManualTargetName(target.id, matchedMaster.namaLengkap)
+                                }
+                                className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 whitespace-nowrap cursor-pointer"
+                                title="Isi nama otomatis dari data Donatur Terdaftar"
+                              >
+                                Pakai Nama
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDonorId(target.id)}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:border-emerald-300 cursor-pointer"
+                          title="Lihat pratinjau pesan nomor ini"
+                        >
+                          Pratinjau
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyRowText(donorLike, idx, target.noWa)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-emerald-700 cursor-pointer"
+                          title="Salin teks pesan nomor ini"
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+                        <a
+                          href={rowWaMe}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                          title="Buka link wa.me di tab baru"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveManualTarget(target.id)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 cursor-pointer"
+                          title="Hapus target ini"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           )}
         </section>
 
@@ -1173,7 +2032,12 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
           <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/25 p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                Pratinjau Pesan{previewDonor ? ` — ${previewDonor.namaLengkap}` : ''}
+                Pratinjau Pesan
+                {previewRecipient
+                  ? ` — ${previewRecipient.displayName}${
+                      previewRecipient.source === 'manual' ? ' (Manual)' : ''
+                    }`
+                  : ''}
               </p>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 Periode: {formatBulanLabel(selectedMonth)}
@@ -1194,11 +2058,13 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
               {!isSendingLive ? (
                 <button
                   type="button"
-                  disabled={isScheduling || selectedDonors.length === 0}
+                  disabled={isScheduling || allSelectedRecipients.length === 0}
                   onClick={() => void handleStartBroadcast()}
                   className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 px-4 py-3 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-45 transition-all cursor-pointer"
                 >
-                  {sendMode === 'scheduled' ? (
+                  {isScheduling ? (
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                  ) : sendMode === 'scheduled' ? (
                     <Clock className="h-4 w-4 shrink-0" />
                   ) : (
                     <Send className="h-4 w-4 shrink-0" />
@@ -1207,8 +2073,8 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                     {isScheduling
                       ? 'Menjadwalkan...'
                       : sendMode === 'scheduled'
-                      ? `Jadwalkan (${selectedDonors.length})`
-                      : `Kirim Otomatis (${selectedDonors.length})`}
+                      ? `Jadwalkan (${allSelectedRecipients.length})`
+                      : `Kirim Otomatis (${allSelectedRecipients.length})`}
                   </span>
                 </button>
               ) : (
@@ -1225,7 +2091,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
               {/* Opsi 2: Copy Teks Pesannya */}
               <button
                 type="button"
-                disabled={!previewDonor}
+                disabled={!previewRecipient}
                 onClick={() => void handleCopyPreviewText()}
                 className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-emerald-400 disabled:opacity-45 transition-colors cursor-pointer"
               >
@@ -1248,10 +2114,10 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => {
-                  if (!previewDonor) e.preventDefault();
+                  if (!previewRecipient) e.preventDefault();
                 }}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/90 dark:bg-emerald-950/60 px-4 py-3 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors ${
-                  !previewDonor ? 'pointer-events-none opacity-45' : ''
+                  !previewRecipient ? 'pointer-events-none opacity-45' : ''
                 }`}
               >
                 <MessageCircle className="h-4 w-4 shrink-0" />
@@ -1265,8 +2131,11 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
           {liveProgress && (
             <div className="rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 p-4 space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                <span className="truncate">
-                  Mengirim {liveProgress.current}/{liveProgress.total}: {liveProgress.currentName}
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span className="truncate">
+                    Mengirim {liveProgress.current}/{liveProgress.total}: {liveProgress.currentName}
+                  </span>
                 </span>
                 {liveProgress.countdownSec > 0 && (
                   <span className="tabular-nums text-teal-700 dark:text-teal-300 shrink-0">

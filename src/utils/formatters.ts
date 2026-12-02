@@ -487,10 +487,11 @@ export function buildReminderWaLink(
  */
 export function buildGroupInviteMessage(donatur: Donatur, config: LembagaConfig): string {
   const sapaan = getSapaanByGender(donatur.jenisKelamin);
+  const displayName = (donatur.namaLengkap || '').trim() || 'Sahabat Kebaikan';
   const groupName = sanitizeLegacyBrandText(config.waGroupName || 'Donatur Tetap DAIKITA — Dakwah Pelosok');
   const groupLink = config.waGroupLink || '(Link grup belum diatur di Pengaturan)';
   return [
-    `Assalamu'alaikum Warahmatullahi Wabarakatuh ${sapaan} *${donatur.namaLengkap}*.`,
+    `Assalamu'alaikum Warahmatullahi Wabarakatuh ${sapaan} *${displayName}*.`,
     ``,
     `Terima kasih atas partisipasi ${sapaan} sebagai Donatur Tetap *Dakwah Pelosok* di *${sanitizeLegacyBrandText(config.namaLembaga)}*.`,
     `Silakan bergabung ke *Grup WhatsApp ${groupName}* untuk mendapatkan info penyaluran donasi & kabar dakwah pelosok melalui tautan berikut:`,
@@ -789,4 +790,95 @@ export function formatProperPersonName(raw?: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * Membersihkan input nomor WA secara langsung (live) menjadi format angka bersih
+ * tanpa spasi, tanda tambah (+), maupun garis datar (-).
+ * Awalan 08 / 6208 / 00628 / +628 otomatis diubah menjadi 628xxxx.
+ */
+export function formatWaLiveClean(raw: string): string {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('6208')) {
+    digits = '628' + digits.slice(4);
+  } else if (digits.startsWith('08')) {
+    digits = '62' + digits.slice(1);
+  }
+  return digits.slice(0, 15);
+}
+
+export interface ParsedManualTargetItem {
+  noWa: string;
+  nama: string;
+}
+
+/**
+ * Mem-parse daftar target broadcast manual (1 atau banyak baris) dengan nomor WA
+ * otomatis diformat bersih ke 628xxxx serta nama opsional untuk placeholder {nama}.
+ * Mendukung format:
+ * - "0812-3456-7890"
+ * - "+62 812 3456 7890, Ahmad Fauzi"
+ * - "Ahmad Fauzi - 0812 3456 7890"
+ * - "081234567890\tSiti Aminah"
+ * - "081234567890, 081345678901, +62 852-1111-2222"
+ */
+export function parseBulkManualTargets(rawText: string): {
+  validItems: ParsedManualTargetItem[];
+  invalidLines: string[];
+} {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '').trim())
+    .filter(Boolean);
+
+  const validItems: ParsedManualTargetItem[] = [];
+  const invalidLines: string[] = [];
+  const seen = new Set<string>();
+  const phoneRegex = /(?:\+|00)?\d[\d\s\-().]{6,22}\d/g;
+
+  lines.forEach((line) => {
+    const matches = line.match(phoneRegex) || [];
+    const validMatches: { raw: string; normalized: string }[] = [];
+
+    matches.forEach((candidate) => {
+      const check = validateAndNormalizeWA(candidate);
+      if (check.valid) {
+        validMatches.push({ raw: candidate, normalized: check.normalized });
+      }
+    });
+
+    if (validMatches.length === 0) {
+      invalidLines.push(line);
+      return;
+    }
+
+    if (validMatches.length > 1) {
+      validMatches.forEach((m) => {
+        if (!seen.has(m.normalized)) {
+          seen.add(m.normalized);
+          validItems.push({ noWa: m.normalized, nama: '' });
+        }
+      });
+      return;
+    }
+
+    const only = validMatches[0];
+    const remainder = line
+      .replace(only.raw, ' ')
+      .replace(/^[\s,;:|/\-–—]+|[\s,;:|/\-–—]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!seen.has(only.normalized)) {
+      seen.add(only.normalized);
+      validItems.push({ noWa: only.normalized, nama: remainder });
+    }
+  });
+
+  return { validItems, invalidLines };
+}
+
 

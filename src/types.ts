@@ -344,6 +344,20 @@ export interface ScheduleBroadcastItemPayload {
   jenisPesan: string;
 }
 
+export interface SendAdminGroupReportPayload {
+  title: string;
+  messageText: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+  fileName?: string;
+}
+
+export interface SendAdminGroupReportResult {
+  ok: boolean;
+  detail: string;
+  imageUrl?: string;
+}
+
 export type PageSizeOption = 10 | 20 | 50 | 100 | 500 | 'all';
 
 export interface SyncGroupMembersResult {

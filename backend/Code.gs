@@ -713,6 +713,12 @@ function doPost(e) {
       });
     }
 
+    if (action === 'sendAdminGroupReport') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleSendAdminGroupReport_(payload, auth.admin));
+    }
+
     // Validasi hak akses SEBELUM mengambil lock tulis
     const adminOnlyActions = {
       verifikasiTransaksi: true,
@@ -2871,7 +2877,7 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl) {
   }
 }
 
-function sendWaGroupViaRechat_(groupId, messageText, config) {
+function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, shortCaption) {
   try {
     const cleanGroupId = String(groupId || '').trim();
     if (!cleanGroupId) {
@@ -2893,6 +2899,41 @@ function sendWaGroupViaRechat_(groupId, messageText, config) {
       headers.Authorization = 'Bearer ' + apiKey;
     }
 
+    const imageCandidates = buildDirectImageCandidatesServer_(mediaUrl);
+    const hasMedia = imageCandidates.length > 0;
+
+    // Mode 1: Jika ada grafik/gambar dan teks <= 950 karakter, kirim 1 pesan gambar + caption lengkap
+    if (hasMedia && String(messageText || '').length <= 950) {
+      for (let i = 0; i < imageCandidates.length; i++) {
+        const imagePayload = {
+          recipient_type: 'group',
+          to: cleanGroupId,
+          type: 'image',
+          image: {
+            link: imageCandidates[i],
+            caption: messageText
+          }
+        };
+        const imgResp = UrlFetchApp.fetch(endpoint, {
+          method: 'post',
+          contentType: 'application/json',
+          headers: headers,
+          payload: JSON.stringify(imagePayload),
+          muteHttpExceptions: true
+        });
+        const imgCode = imgResp.getResponseCode();
+        if (imgCode >= 200 && imgCode < 300) {
+          return {
+            attempted: true,
+            ok: true,
+            detail: 'Notifikasi + grafik ke Grup WA Admin terkirim (HTTP ' + imgCode + ').'
+          };
+        }
+        Logger.log('Percobaan gambar Grup Admin #' + (i + 1) + ' HTTP ' + imgCode + ': ' + imgResp.getContentText().substring(0, 140));
+      }
+    }
+
+    // Mode 2: Kirim pesan teks terlebih dahulu
     const bodyPayload = {
       recipient_type: 'group',
       to: cleanGroupId,
@@ -2920,6 +2961,43 @@ function sendWaGroupViaRechat_(groupId, messageText, config) {
     }
 
     if (code >= 200 && code < 300) {
+      if (hasMedia) {
+        let imgSent = false;
+        const captionToUse = String(shortCaption || ('Grafik Laporan — ' + (config.namaLembaga || NAMA_LEMBAGA))).substring(0, 950);
+        for (let j = 0; j < imageCandidates.length; j++) {
+          try {
+            const gResp = UrlFetchApp.fetch(endpoint, {
+              method: 'post',
+              contentType: 'application/json',
+              headers: headers,
+              payload: JSON.stringify({
+                recipient_type: 'group',
+                to: cleanGroupId,
+                type: 'image',
+                image: {
+                  link: imageCandidates[j],
+                  caption: captionToUse
+                }
+              }),
+              muteHttpExceptions: true
+            });
+            if (gResp.getResponseCode() >= 200 && gResp.getResponseCode() < 300) {
+              imgSent = true;
+              break;
+            }
+          } catch (gErr) {
+            Logger.log('Info kirim gambar grafik Grup Admin terpisah: ' + gErr);
+          }
+        }
+        return {
+          attempted: true,
+          ok: true,
+          detail: imgSent
+            ? 'Notifikasi teks + gambar grafik terkirim ke Grup WA Admin (HTTP ' + code + ').'
+            : 'Notifikasi teks terkirim ke Grup WA Admin (HTTP ' + code + '), namun gambar grafik belum berhasil dimuat gateway.'
+        };
+      }
+
       return {
         attempted: true,
         ok: true,
@@ -2942,6 +3020,75 @@ function sendWaGroupViaRechat_(groupId, messageText, config) {
       detail: 'Kendala kirim ke Grup WA Admin: ' + (err && err.message ? err.message : String(err))
     };
   }
+}
+
+function handleSendAdminGroupReport_(payload, adminUser) {
+  const ss = getSpreadsheet_();
+  const config = getConfigObject_(ss);
+
+  const messageText = String(payload.messageText || '').trim();
+  const reportTitle = String(payload.title || 'Laporan Dashboard').trim().substring(0, 140);
+  if (!messageText) {
+    return { status: 'error', message: 'Isi pesan notifikasi laporan tidak boleh kosong.' };
+  }
+  if (messageText.length > 8000) {
+    return { status: 'error', message: 'Panjang teks laporan melebihi batas maksimal 8.000 karakter.' };
+  }
+
+  if (!config.adminWaGroupId) {
+    return {
+      status: 'error',
+      message: 'ID Grup WA Admin belum diatur. Minta Super Admin mengisi ID Grup WA Admin di menu Pengaturan.'
+    };
+  }
+  if (!config.waApiKey) {
+    return {
+      status: 'error',
+      message: 'API Key nomor WhatsApp belum diatur di menu Pengaturan.'
+    };
+  }
+
+  let mediaUrl = '';
+  let driveFileUrl = '';
+  const hasImagePayload = Boolean(payload.imageBase64 && String(payload.imageBase64).trim());
+
+  if (hasImagePayload) {
+    try {
+      const uploaded = uploadReportGraphicToDrive_({
+        fileBase64: String(payload.imageBase64),
+        fileMimeType: String(payload.imageMimeType || 'image/png'),
+        fileName: String(payload.fileName || reportTitle || 'grafik_dashboard')
+      });
+      mediaUrl = uploaded.directImageUrl || uploaded.url || '';
+      driveFileUrl = uploaded.url || '';
+    } catch (uploadErr) {
+      return {
+        status: 'error',
+        message: 'Gagal mengunggah gambar grafik untuk dikirim ke Grup WA Admin: ' + (uploadErr && uploadErr.message ? uploadErr.message : String(uploadErr))
+      };
+    }
+  }
+
+  const senderLabel = adminUser && adminUser.nama ? adminUser.nama : 'Admin';
+  const shortCaption = '*' + reportTitle + '*\n' + (config.namaLembaga || NAMA_LEMBAGA) + ' · Dikirim oleh ' + senderLabel;
+  const sendRes = sendWaGroupViaRechat_(config.adminWaGroupId, messageText, config, mediaUrl, shortCaption);
+
+  if (!sendRes.ok) {
+    return {
+      status: 'error',
+      message: sendRes.detail || 'Gagal mengirim notifikasi ke Grup WA Admin.'
+    };
+  }
+
+  return {
+    status: 'success',
+    message: sendRes.detail || 'Notifikasi berhasil dikirim ke Grup WA Admin.',
+    data: {
+      ok: true,
+      detail: sendRes.detail,
+      imageUrl: driveFileUrl || mediaUrl || ''
+    }
+  };
 }
 
 function sendAdminGroupNotifForRegister_(donatur, config) {
@@ -4439,6 +4586,74 @@ function uploadAssetToDrive_(params) {
     fileId: fileId,
     url: file.getUrl(),
     directImageUrl: 'https://lh3.googleusercontent.com/d/' + fileId,
+    savedFileName: finalFileName
+  };
+}
+
+function uploadReportGraphicToDrive_(params) {
+  const rootFolder = getDriveTargetFolder_();
+  let reportFolder = rootFolder;
+  const subIter = rootFolder.getFoldersByName('Laporan_Dashboard');
+  if (subIter.hasNext()) {
+    reportFolder = subIter.next();
+  } else {
+    try {
+      reportFolder = rootFolder.createFolder('Laporan_Dashboard');
+    } catch (e) {
+      reportFolder = rootFolder;
+    }
+  }
+
+  let base64Data = String(params.fileBase64 || '').trim();
+  let mimeType = String(params.fileMimeType || 'image/png').trim().toLowerCase();
+  const dataUriMatch = base64Data.match(/^data:([^;]+);base64,(.*)$/);
+  if (dataUriMatch) {
+    mimeType = String(dataUriMatch[1] || '').trim().toLowerCase();
+    base64Data = dataUriMatch[2];
+  }
+
+  const allowedMimes = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp'
+  };
+  if (!allowedMimes[mimeType]) {
+    throw new Error('Format gambar grafik tidak didukung. Hanya PNG, JPG, atau WEBP yang diperbolehkan.');
+  }
+
+  const bytes = Utilities.base64Decode(base64Data);
+  const MAX_BYTES = 4 * 1024 * 1024;
+  if (!bytes || bytes.length === 0) {
+    throw new Error('Data gambar grafik kosong.');
+  }
+  if (bytes.length > MAX_BYTES) {
+    throw new Error('Ukuran gambar grafik melebihi batas maksimal 4 MB.');
+  }
+
+  const ext = allowedMimes[mimeType];
+  const ts = Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd_HHmmss');
+  const safeBase = String(params.fileName || 'Grafik_Dashboard')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .substring(0, 60) || 'Grafik_Dashboard';
+  const finalFileName = safeBase + '_' + ts + '.' + ext;
+
+  const blob = Utilities.newBlob(bytes, mimeType, finalFileName);
+  const file = reportFolder.createFile(blob);
+
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (shareErr) {
+    Logger.log('Peringatan izin sharing Drive grafik laporan: ' + shareErr);
+  }
+
+  const fileId = file.getId();
+  return {
+    fileId: fileId,
+    url: file.getUrl(),
+    directImageUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=s1200',
     savedFileName: finalFileName
   };
 }

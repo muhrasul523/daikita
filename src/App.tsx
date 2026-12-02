@@ -37,6 +37,7 @@ import {
   SaveAdminAksesPayload,
   SavePengaturanPayload,
   ScheduleBroadcastItemPayload,
+  SendAdminGroupReportPayload,
   SendBroadcastSinglePayload,
   StatusAktif,
   StatusGrupWa,
@@ -65,6 +66,7 @@ import {
   saveGasUrl,
   savePengaturan,
   scheduleWaBroadcast,
+  sendAdminGroupReport,
   sendBroadcastSingle,
   sendTestNotification,
   submitPembayaran,
@@ -847,6 +849,26 @@ export default function App() {
     return { ok: false, detail: res.message };
   };
 
+  const handleSendAdminGroupReport = async (
+    payload: SendAdminGroupReportPayload
+  ): Promise<{ ok: boolean; message: string; imageUrl?: string }> => {
+    const res = await sendAdminGroupReport(gasUrl, payload, adminToken);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return { ok: false, message: res.message };
+    }
+    if (res.status === 'success') {
+      notify('success', 'Notifikasi Grup Admin terkirim', res.data?.detail || res.message);
+      return {
+        ok: true,
+        message: res.data?.detail || res.message,
+        imageUrl: res.data?.imageUrl,
+      };
+    }
+    notify('error', 'Gagal kirim ke Grup Admin', res.message);
+    return { ok: false, message: res.message };
+  };
+
   const handleScheduleBroadcast = async (
     items: ScheduleBroadcastItemPayload[]
   ): Promise<boolean> => {
@@ -1442,6 +1464,8 @@ export default function App() {
             onOpenMutasi={(view) => {
               setActiveTab(view === 'donatur' ? 'donatur' : 'mutasi');
             }}
+            onSendAdminGroupReport={handleSendAdminGroupReport}
+            onNotify={notify}
           />
         )}
 

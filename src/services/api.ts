@@ -32,6 +32,8 @@ import {
   SavePengaturanPayload,
   ScheduleBroadcastItemPayload,
   ScheduledMessageItem,
+  SendAdminGroupReportPayload,
+  SendAdminGroupReportResult,
   SendBroadcastSinglePayload,
   StatusAktif,
   StatusGrupWa,
@@ -1440,6 +1442,36 @@ export async function sendBroadcastSingle(
     return {
       status: 'error',
       message: err instanceof Error ? err.message : 'Gagal mengirim pesan broadcast.',
+    };
+  }
+}
+
+export async function sendAdminGroupReport(
+  gasUrl: string,
+  payload: SendAdminGroupReportPayload,
+  adminToken?: string
+): Promise<ApiResult<SendAdminGroupReportResult>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'error',
+      message:
+        'Pengiriman notifikasi ke Grup WA Admin memerlukan koneksi layanan sinkronisasi aktif. Anda tetap dapat mengunduh grafik secara langsung.',
+    };
+  }
+  try {
+    return await callGasPost<SendAdminGroupReportResult>(url, {
+      action: 'sendAdminGroupReport',
+      adminToken: adminToken || '',
+      ...payload,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim notifikasi laporan ke Grup WA Admin.',
     };
   }
 }

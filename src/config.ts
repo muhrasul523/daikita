@@ -192,6 +192,58 @@ _Aamiin._`,
 ];
 
 /**
+ * Template WA Khusus Ajakan Donatur Baru (dapat ditambah-tambah & dirotasi agar pesan berbeda tiap penerima)
+ */
+export const DEFAULT_WA_INVITE_TEMPLATES: string[] = [
+  `Assalamu'alaikum Warahmatullahi Wabarakatuh, {sapaan} *{nama}*.
+
+Izin menyapa dan mengajak {sapaan} mengambil bagian dalam amal jariyah melalui program *Dakwah Pelosok* bersama *{lembaga}*.
+
+Insya Allah sedekah rutin setiap bulan akan disalurkan untuk mendukung para dai yang berjuang membina umat hingga pelosok negeri. Nilai komitmennya sangat fleksibel, mulai dari *{nominal}/bulan* atau sesuai keikhlasan {sapaan}.
+
+Daftar mudah dalam 1 menit melalui link berikut:
+{link_daftar}
+
+Atau dapat langsung menyalurkan melalui rekening resmi:
+{rekening}
+{qris_note}
+
+_Semoga setiap huruf ilmu dan kebaikan yang tersebar dari dakwah pelosok menjadi pemberat timbangan amal {sapaan} sekeluarga._
+_Syukran wa jazakumullahu khairan._`,
+
+  `Bismillah, Assalamu'alaikum {sapaan} *{nama}*.
+
+Amalan yang paling dicintai Allah adalah amalan yang kontinu (istiqomah) meskipun kecil. Mari titipkan sebagian rezeki terbaik bersama *{lembaga}* sebagai *Donatur Tetap Dakwah Pelosok*.
+
+Cukup daftarkan komitmen bulanan (bisa disesuaikan kemampuan, acuan *{nominal}/bulan*) lewat tautan resmi:
+{link_daftar}
+
+Salurkan donasi melalui rekening resmi:
+{rekening}
+{qris_note}
+
+_Semoga Allah melapangkan rezeki, menjaga kesehatan keluarga, dan mengalirkan pahala jariyah tanpa henti. Aamiin._`,
+
+  `Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}* 😊
+
+Kami dari *{lembaga}* ingin mengundang {sapaan} bergabung menjadi bagian dari keluarga besar *Donatur Tetap Dakwah Pelosok*.
+
+Kenapa ikut berdonasi tetap?
+• Membantu keberlangsungan dakwah & pembinaan masyarakat di daerah pelosok
+• Pengingat rutin bulanan otomatis sesuai tanggal yang {sapaan} pilih
+• Laporan & mutasi tercatat transparan
+
+Mari mendaftar melalui halaman resmi kami:
+{link_daftar}
+
+Rekening resmi lembaga:
+{rekening}
+{qris_note}
+
+_Jazakumullahu khairan katsiran atas perhatian dan doa terbaiknya._`,
+];
+
+/**
  * 1 Template Email Khusus Pendaftaran Awal
  */
 export const DEFAULT_EMAIL_TEMPLATE_DAFTAR: EmailTemplateItem = {
@@ -302,6 +354,7 @@ export const DEFAULT_CONFIG: LembagaConfig = {
   waFollowupTemplates: DEFAULT_WA_FOLLOWUP_TEMPLATES,
   waFollowupDelaySec: 60,
   waReminderTemplates: DEFAULT_WA_REMINDER_TEMPLATES,
+  waInviteTemplates: DEFAULT_WA_INVITE_TEMPLATES,
   showWaGroupPublic: true,
   waGroupName: 'Donatur Tetap DAIKITA — Dakwah Pelosok',
   waGroupLink: '',

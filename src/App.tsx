@@ -30,6 +30,7 @@ import {
   AppDataState,
   Donatur,
   DonorLookupResult,
+  JapriStatEntry,
   MinatGrupWa,
   NotifDeliveryResult,
   PublicPageKey,
@@ -49,6 +50,8 @@ import {
   ToastMessage,
   TransaksiDonasi,
   UpdateDonaturMandiriPayload,
+  UploadFlyerPayload,
+  UploadFlyerResult,
 } from './types';
 import {
   bulkUpdateStatusGrupDonatur,
@@ -64,6 +67,7 @@ import {
   registerDonatur,
   saveAdminAkses,
   saveGasUrl,
+  saveInviteTemplates,
   savePengaturan,
   scheduleWaBroadcast,
   sendAdminGroupReport,
@@ -74,9 +78,10 @@ import {
   updateDonaturMandiri,
   updateStatusDonatur,
   updateStatusGrupDonatur,
+  uploadBroadcastFlyer,
   verifikasiTransaksi,
 } from './services/api';
-import { getDriveThumbnailFallback, normalizeDriveImageUrl } from './utils/formatters';
+import { getDriveThumbnailFallback, normalizeDriveImageUrl, normalizeWA } from './utils/formatters';
 import { AdminLogin } from './components/AdminLogin';
 import { ConnectionModal } from './components/ConnectionModal';
 import { PublicPortal } from './components/PublicPortal';
@@ -840,6 +845,39 @@ export default function App() {
       return { ok: false, detail: res.message };
     }
     if (res.status === 'success' && res.data) {
+      const antreanItem = res.data.antreanItem;
+      if (antreanItem) {
+        setData((prev) => {
+          const nextAntrean = [antreanItem, ...(prev.antreanPesan || [])];
+          const nextStats: Record<string, JapriStatEntry> = { ...(prev.japriStats || {}) };
+          if (antreanItem.status === 'Terkirim') {
+            const normWa = normalizeWA(antreanItem.noWa) || String(antreanItem.noWa || '').trim();
+            const keys: string[] = [];
+            if (normWa) keys.push(normWa);
+            if (
+              antreanItem.idDonatur &&
+              antreanItem.idDonatur !== '-' &&
+              antreanItem.idDonatur !== 'MANUAL'
+            ) {
+              keys.push(`id:${antreanItem.idDonatur}`);
+            }
+            const sentAt = antreanItem.waktuTerkirim || antreanItem.jadwalKirim || '';
+            keys.forEach((k) => {
+              const cur = nextStats[k] || { sentCount: 0, pendingCount: 0 };
+              nextStats[k] = {
+                sentCount: cur.sentCount + 1,
+                pendingCount: cur.pendingCount,
+                lastSentAt: sentAt || cur.lastSentAt,
+              };
+            });
+          }
+          return {
+            ...prev,
+            antreanPesan: nextAntrean,
+            japriStats: nextStats,
+          };
+        });
+      }
       return {
         ok: Boolean(res.data.ok),
         detail: res.data.detail || res.message,
@@ -847,6 +885,43 @@ export default function App() {
       };
     }
     return { ok: false, detail: res.message };
+  };
+
+  const handleUploadBroadcastFlyer = async (
+    payload: UploadFlyerPayload
+  ): Promise<{ ok: boolean; message: string; result?: UploadFlyerResult }> => {
+    const res = await uploadBroadcastFlyer(gasUrl, payload, adminToken);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return { ok: false, message: res.message };
+    }
+    if (res.status === 'success' && res.data) {
+      notify('success', 'Flyer broadcast siap dikirim', res.message);
+      return { ok: true, message: res.message, result: res.data };
+    }
+    notify('error', 'Gagal mengunggah flyer', res.message);
+    return { ok: false, message: res.message };
+  };
+
+  const handleSaveInviteTemplates = async (templates: string[]): Promise<boolean> => {
+    const res = await saveInviteTemplates(gasUrl, templates, adminToken);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return false;
+    }
+    if (res.status === 'success' && res.data?.config) {
+      setData((prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          waInviteTemplates: res.data!.config.waInviteTemplates,
+        },
+      }));
+      notify('success', 'Template ajakan donatur disimpan', res.message);
+      return true;
+    }
+    notify('error', 'Gagal menyimpan template ajakan', res.message);
+    return false;
   };
 
   const handleSendAdminGroupReport = async (
@@ -879,9 +954,11 @@ export default function App() {
     }
     if (res.status === 'success') {
       if (res.data?.antreanPesan) {
+        const nextStats = (res.data as { japriStats?: Record<string, JapriStatEntry> }).japriStats;
         setData((prev) => ({
           ...prev,
           antreanPesan: res.data!.antreanPesan,
+          japriStats: nextStats || prev.japriStats,
         }));
       }
       notify('success', 'Broadcast terjadwal disimpan', res.message);
@@ -899,9 +976,11 @@ export default function App() {
     }
     if (res.status === 'success') {
       if (res.data?.antreanPesan) {
+        const nextStats = (res.data as { japriStats?: Record<string, JapriStatEntry> }).japriStats;
         setData((prev) => ({
           ...prev,
           antreanPesan: res.data!.antreanPesan,
+          japriStats: nextStats || prev.japriStats,
         }));
       }
       notify('success', 'Antrean diproses', res.message);
@@ -918,6 +997,8 @@ export default function App() {
       return false;
     }
     if (res.status === 'success') {
+      const nextStats = (res.data as { japriStats?: Record<string, JapriStatEntry> } | undefined)
+        ?.japriStats;
       setData((prev) => ({
         ...prev,
         antreanPesan: res.data?.antreanPesan
@@ -925,6 +1006,7 @@ export default function App() {
           : (prev.antreanPesan || []).map((item) =>
               item.idAntrean === idAntrean ? { ...item, status: 'Dibatalkan' } : item
             ),
+        japriStats: nextStats || prev.japriStats,
       }));
       notify('success', 'Antrean dibatalkan', res.message);
       return true;
@@ -1491,8 +1573,11 @@ export default function App() {
             donaturList={data.donatur}
             transaksiList={data.transaksi}
             antreanPesan={data.antreanPesan || []}
+            japriStats={data.japriStats}
             connectionStatus={connectionStatus}
             onSendBroadcastSingle={handleSendBroadcastSingle}
+            onUploadFlyer={handleUploadBroadcastFlyer}
+            onSaveInviteTemplates={handleSaveInviteTemplates}
             onScheduleBroadcast={handleScheduleBroadcast}
             onProcessQueue={handleProcessQueue}
             onCancelScheduled={handleCancelScheduled}

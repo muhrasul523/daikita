@@ -76,6 +76,13 @@ const DEFAULT_WA_REMINDER_TEMPLATES = [
   "Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*.\n\nWaktu kebaikan bulan *{bulan}* telah tiba. Izin mengingatkan komitmen donasi *Dakwah Pelosok* sebesar *{nominal}* bersama *{lembaga}*.\n\nRekening resmi:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor ini.\n\n_Syukran wa jazakumullahu khairan._\n_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._\n_Aamiin._"
 ];
 
+/** Template WA Ajakan Donatur Tetap Baru (khusus broadcast undangan calon donatur, dapat ditambah-tambah) */
+const DEFAULT_WA_INVITE_TEMPLATES = [
+  "Assalamu'alaikum Warahmatullahi Wabarakatuh, {sapaan} *{nama}*.\n\nSemoga {sapaan} sekeluarga senantiasa diberikan kesehatan, kelapangan rezeki, dan keberkahan hidup.\n\nIzin mengajak {sapaan} turut mengambil bagian dalam amal jariyah mendukung para da'i di daerah pedalaman melalui program *Dakwah Pelosok* bersama *{lembaga}*.\n\nDengan komitmen rutin mulai Rp 50.000/bulan (atau sesuai kelapangan), insyaAllah ikut menjaga nyala dakwah di pelosok negeri.\n\nDaftar singkat hanya ±1 menit melalui link resmi:\n{link_daftar}\n\n_Jazakumullahu khairan katsiran atas perhatian dan doa {sapaan}._",
+  "Bismillah, Assalamu'alaikum {sapaan} *{nama}*.\n\nTahukah {sapaan}, masih banyak saudara kita di wilayah pedalaman yang menanti hadirnya pembina & da'i di tengah keterbatasan akses.\n\nMelalui *{lembaga}*, kami membuka kesempatan bagi {sapaan} untuk menjadi *Donatur Tetap Dakwah Pelosok* — insyaAllah menjadi pahala jariyah yang terus mengalir setiap bulan.\n\nPendaftaran sangat mudah (cukup isi data singkat & nominal komitmen):\n{link_daftar}\n\nAtau jika ingin berdonasi langsung, dapat melalui rekening resmi:\n{rekening}\n{qris_note}\n\n_Semoga Allah membalas kebaikan {sapaan} dengan keberkahan berlipat. Aamiin._",
+  "Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*.\n\nIzin menyapa dan mengajak {sapaan} menjadi bagian dari keluarga besar *Donatur Tetap Dakwah Pelosok* (*{lembaga}*).\n\nKontribusi rutin dari para muhsinin sangat berarti untuk menguatkan perjuangan dakwah dan pembinaan umat di daerah pelosok.\n\nSilakan klik tautan berikut untuk bergabung sebagai Donatur Tetap:\n{link_daftar}\n\nJika ada pertanyaan, silakan balas pesan WhatsApp ini ya {sapaan}. _Barakallahu fiikum._"
+];
+
 /** 1 Template Email Pendaftaran Awal */
 const DEFAULT_EMAIL_TEMPLATE_DAFTAR = {
   subject: 'Selamat Bergabung di {lembaga} — Donatur Tetap Dakwah Pelosok ({id_donatur})',
@@ -757,7 +764,9 @@ function doPost(e) {
       sendBroadcastSingle: true,
       scheduleBroadcast: true,
       processQueue: true,
-      cancelScheduledMessage: true
+      cancelScheduledMessage: true,
+      uploadBroadcastFlyer: true,
+      saveInviteTemplates: true
     };
 
     const superAdminOnlyActions = {
@@ -840,6 +849,12 @@ function doPost(e) {
       case 'cancelScheduledMessage':
         result = handleCancelScheduledMessage_(payload);
         break;
+      case 'uploadBroadcastFlyer':
+        result = handleUploadBroadcastFlyer_(payload);
+        break;
+      case 'saveInviteTemplates':
+        result = handleSaveInviteTemplates_(payload);
+        break;
       default:
         return jsonResponse_({
           status: 'error',
@@ -893,6 +908,7 @@ function buildDefaultSettingsMap_() {
     waFollowupTemplates: JSON.stringify(DEFAULT_WA_FOLLOWUP_TEMPLATES),
     waFollowupDelaySec: '60',
     waReminderTemplates: JSON.stringify(DEFAULT_WA_REMINDER_TEMPLATES),
+    waInviteTemplates: JSON.stringify(DEFAULT_WA_INVITE_TEMPLATES),
     showWaGroupPublic: 'true',
     waGroupName: 'Donatur Tetap DAIKITA — Dakwah Pelosok',
     waGroupLink: '',
@@ -983,6 +999,7 @@ function loadConfigObject_(ss) {
   const parsedWaTemplates = parseTemplateArray_(rawMap.waTemplates, DEFAULT_WA_TEMPLATES);
   const parsedWaFollowupTemplates = parseTemplateArray_(rawMap.waFollowupTemplates, DEFAULT_WA_FOLLOWUP_TEMPLATES);
   const parsedWaReminderTemplates = parseTemplateArray_(rawMap.waReminderTemplates, DEFAULT_WA_REMINDER_TEMPLATES);
+  const parsedWaInviteTemplates = parseTemplateArray_(rawMap.waInviteTemplates, DEFAULT_WA_INVITE_TEMPLATES);
 
   const parsedEmailDaftar = parseSingleEmailTemplate_(rawMap.emailTemplateDaftar, DEFAULT_EMAIL_TEMPLATE_DAFTAR);
   const parsedEmailReminder = parseSingleEmailTemplate_(rawMap.emailTemplateReminder, DEFAULT_EMAIL_TEMPLATE_REMINDER);
@@ -1012,6 +1029,7 @@ function loadConfigObject_(ss) {
     waFollowupTemplates: parsedWaFollowupTemplates,
     waFollowupDelaySec: delayNum >= 15 && delayNum <= 600 ? delayNum : 60,
     waReminderTemplates: parsedWaReminderTemplates,
+    waInviteTemplates: parsedWaInviteTemplates,
     showWaGroupPublic: String(rawMap.showWaGroupPublic || 'true').toLowerCase() !== 'false',
     waGroupName: sanitizeLegacyBrandText_(rawMap.waGroupName || 'Donatur Tetap DAIKITA — Dakwah Pelosok'),
     waGroupLink: String(rawMap.waGroupLink || '').trim(),
@@ -1091,6 +1109,10 @@ function handleSavePengaturan_(payload) {
     ? payload.waReminderTemplates.map(function (t) { return String(t || '').trim(); }).filter(Boolean)
     : current.waReminderTemplates;
 
+  const waInviteInput = Array.isArray(payload.waInviteTemplates)
+    ? payload.waInviteTemplates.map(function (t) { return String(t || '').trim(); }).filter(Boolean)
+    : current.waInviteTemplates;
+
   const emailDaftarInput =
     payload.emailTemplateDaftar &&
     String(payload.emailTemplateDaftar.subject || '').trim() &&
@@ -1141,6 +1163,7 @@ function handleSavePengaturan_(payload) {
     waFollowupTemplates: JSON.stringify(waFollowupInput.length > 0 ? waFollowupInput : current.waFollowupTemplates),
     waFollowupDelaySec: String(safeDelay),
     waReminderTemplates: JSON.stringify(waReminderInput.length > 0 ? waReminderInput : current.waReminderTemplates),
+    waInviteTemplates: JSON.stringify(waInviteInput.length > 0 ? waInviteInput : current.waInviteTemplates),
     showWaGroupPublic: payload.showWaGroupPublic === false ? 'false' : 'true',
     waGroupName: sanitizeLegacyBrandText_(
       payload.waGroupName !== undefined ? payload.waGroupName : current.waGroupName
@@ -1624,6 +1647,7 @@ function getPublicConfig_() {
     waFollowupTemplates: [],
     waFollowupDelaySec: fullCfg.waFollowupDelaySec,
     waReminderTemplates: [],
+    waInviteTemplates: [],
     showWaGroupPublic: fullCfg.showWaGroupPublic,
     waGroupName: fullCfg.waGroupName,
     waGroupLink: fullCfg.waGroupLink,
@@ -1937,6 +1961,7 @@ function handleLookupDonaturByWa_(payload) {
 
 function getAdminDataset_(adminUser) {
   const full = getInitialData_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
   const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
   const safeConfig = Object.assign({}, full.config);
   if (!isSuperAdmin) {
@@ -1950,7 +1975,8 @@ function getAdminDataset_(adminUser) {
     transaksi: full.transaksi,
     panitia: [],
     antreanPesan: full.antreanPesan,
-    adminAkses: isSuperAdmin ? readAdminAksesList_(SpreadsheetApp.getActiveSpreadsheet()) : []
+    japriStats: computeJapriStats_(ss),
+    adminAkses: isSuperAdmin ? readAdminAksesList_(ss) : []
   };
 }
 
@@ -2064,8 +2090,53 @@ function readAntreanList_(ss) {
   }).filter(function (item) {
     return item.idAntrean !== '';
   });
-  // Kembalikan 200 terbaru (urutan terbaru di atas)
-  return all.reverse().slice(0, 200);
+  // Kembalikan 300 terbaru (urutan terbaru di atas)
+  return all.reverse().slice(0, 300);
+}
+
+function computeJapriStats_(ss) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.ANTREAN);
+  const stats = {};
+  if (!sheet || sheet.getLastRow() <= 1) return stats;
+
+  const ensureEntry = function (key) {
+    if (!stats[key]) {
+      stats[key] = { sentCount: 0, pendingCount: 0, lastSentAt: '' };
+    }
+    return stats[key];
+  };
+
+  const rows = readSheetAsObjects_(sheet);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const idAntrean = String(row.ID_Antrean || '').trim();
+    if (!idAntrean) continue;
+    const status = String(row.Status || 'Menunggu').trim();
+    if (status !== 'Terkirim' && status !== 'Menunggu') continue;
+
+    const normWa = safeNormalizeOrKeep_(row.No_WA);
+    const idDonatur = String(row.ID_Donatur || '').trim();
+    const sentAt = formatCellDateString_(row.Waktu_Terkirim) || formatCellDateString_(row.Waktu_Buat);
+
+    const recordKey = function (key) {
+      if (!key) return;
+      const entry = ensureEntry(key);
+      if (status === 'Terkirim') {
+        entry.sentCount++;
+        if (sentAt && (!entry.lastSentAt || sentAt > entry.lastSentAt)) {
+          entry.lastSentAt = sentAt;
+        }
+      } else if (status === 'Menunggu') {
+        entry.pendingCount++;
+      }
+    };
+
+    if (normWa) recordKey(normWa);
+    if (idDonatur && idDonatur !== '-' && idDonatur !== 'MANUAL') {
+      recordKey('id:' + idDonatur);
+    }
+  }
+  return stats;
 }
 
 // ==================== PENDAFTARAN DONATUR ====================
@@ -2551,6 +2622,7 @@ function renderNotifTemplate_(templateStr, donatur, config, options) {
     '{perantara}': '-',
     '{lembaga}': config.namaLembaga || NAMA_LEMBAGA,
     '{rekening}': formatRekeningTextServer_(config.infoRekening),
+    '{link_daftar}': APP_PUBLIC_URL,
     '{link_konfirmasi}': APP_BAYAR_URL,
     '{bulan}': bulanLabel,
     '{link_grup}': groupLink || '-',
@@ -2761,7 +2833,7 @@ function sendDonorNotifications_(donatur, config, options) {
   return result;
 }
 
-function sendWaViaRechat_(toNumber, messageText, config, mediaUrl) {
+function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption) {
   try {
     let endpoint = String(config.waEndpointUrl || DEFAULT_WA_ENDPOINT).trim();
     const apiKey = String(config.waApiKey || '').trim();
@@ -2779,8 +2851,16 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl) {
     const cleanTo = String(toNumber || '').replace(/\D/g, '');
     const imageCandidates = buildDirectImageCandidatesServer_(mediaUrl);
     const hasMedia = imageCandidates.length > 0;
+    const isQrisMedia = Boolean(
+      mediaUrl &&
+      config.qrisUrl &&
+      (String(mediaUrl).trim() === String(config.qrisUrl).trim() ||
+        (extractDriveFileIdServer_(mediaUrl) &&
+          extractDriveFileIdServer_(mediaUrl) === extractDriveFileIdServer_(config.qrisUrl)))
+    );
+    const mediaLabel = isQrisMedia ? 'gambar QRIS' : 'gambar flyer/media';
 
-    // Mode 1: Jika ada QRIS dan panjang teks <= 950 karakter, kirim sekaligus sebagai gambar + caption
+    // Mode 1: Jika ada gambar (QRIS/Flyer) dan panjang teks <= 950 karakter, kirim sekaligus sebagai gambar + caption
     if (hasMedia && messageText.length <= 950) {
       for (let i = 0; i < imageCandidates.length; i++) {
         const imagePayload = {
@@ -2804,10 +2884,10 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl) {
           return {
             attempted: true,
             ok: true,
-            detail: 'Pesan WA + gambar QRIS terkirim (HTTP ' + imgCode + ').'
+            detail: 'Pesan WA + ' + mediaLabel + ' terkirim (HTTP ' + imgCode + ').'
           };
         }
-        Logger.log('Percobaan gambar QRIS #' + (i + 1) + ' HTTP ' + imgCode + ': ' + imgResp.getContentText().substring(0, 140));
+        Logger.log('Percobaan ' + mediaLabel + ' #' + (i + 1) + ' HTTP ' + imgCode + ': ' + imgResp.getContentText().substring(0, 140));
       }
     }
 
@@ -2839,13 +2919,17 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl) {
     }
 
     if (code >= 200 && code < 300) {
-      // Jika ada gambar QRIS, kirim gambar QRIS terpisah dengan caption ringkas agar tidak kena batas 1024 karakter WA
+      // Jika ada gambar, kirim gambar terpisah dengan caption ringkas agar tidak kena batas 1024 karakter WA
       if (hasMedia) {
-        let qrisSent = false;
-        const shortCaption =
-          'QRIS Pembayaran Resmi ' +
-          (config.namaLembaga || NAMA_LEMBAGA) +
-          (config.qrisMerchantName ? ' (' + config.qrisMerchantName + ')' : '');
+        let mediaSent = false;
+        const customCap = String(mediaCaption || '').trim();
+        const shortCaption = customCap
+          ? customCap
+          : isQrisMedia
+          ? 'QRIS Pembayaran Resmi ' +
+            (config.namaLembaga || NAMA_LEMBAGA) +
+            (config.qrisMerchantName ? ' (' + config.qrisMerchantName + ')' : '')
+          : 'Flyer Program ' + (config.namaLembaga || NAMA_LEMBAGA);
         for (let j = 0; j < imageCandidates.length; j++) {
           try {
             const qResp = UrlFetchApp.fetch(endpoint, {
@@ -2864,19 +2948,19 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl) {
               muteHttpExceptions: true
             });
             if (qResp.getResponseCode() >= 200 && qResp.getResponseCode() < 300) {
-              qrisSent = true;
+              mediaSent = true;
               break;
             }
           } catch (qErr) {
-            Logger.log('Info kirim gambar QRIS terpisah: ' + qErr);
+            Logger.log('Info kirim ' + mediaLabel + ' terpisah: ' + qErr);
           }
         }
         return {
           attempted: true,
           ok: true,
-          detail: qrisSent
-            ? 'Pesan WA + gambar QRIS terkirim (HTTP ' + code + ').'
-            : 'Pesan WA teks terkirim (HTTP ' + code + '), gambar QRIS belum berhasil diunduh gateway.'
+          detail: mediaSent
+            ? 'Pesan WA + ' + mediaLabel + ' terkirim (HTTP ' + code + ').'
+            : 'Pesan WA teks terkirim (HTTP ' + code + '), ' + mediaLabel + ' belum berhasil diunduh gateway.'
         };
       }
 
@@ -3432,7 +3516,8 @@ function handleSendBroadcastSingle_(payload) {
   }
 
   const mediaUrl = String(payload.mediaUrl || '').trim();
-  const waRes = sendWaViaRechat_(waCheck.normalized, messageText, config, mediaUrl);
+  const mediaCaption = String(payload.mediaCaption || '').trim();
+  const waRes = sendWaViaRechat_(waCheck.normalized, messageText, config, mediaUrl, mediaCaption);
 
   let emailDetail = '';
   if (payload.sendEmailReminder && payload.email) {
@@ -3442,6 +3527,7 @@ function handleSendBroadcastSingle_(payload) {
     emailDetail = emRes.detail;
   }
 
+  let createdAntreanItem = null;
   // Catat log broadcast ke Antrean_Pesan
   try {
     let sheet = ss.getSheetByName(SHEET_NAMES.ANTREAN);
@@ -3452,21 +3538,43 @@ function handleSendBroadcastSingle_(payload) {
     }
     const nowStr = formatTimestamp_(new Date());
     const idAntrean = 'MSG-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyMMddHHmmss') + '-' + ('000' + Math.floor(Math.random() * 1000)).slice(-3);
+    const jenisPesanStr = String(payload.jenisPesan || 'Broadcast Langsung');
+    const idDonaturStr = String(payload.idDonatur || '-');
+    const namaDonaturStr = String(payload.namaDonatur || '-');
+    const statusStr = waRes.ok ? 'Terkirim' : 'Gagal';
+    const ketHasilStr = waRes.detail + (emailDetail ? ' | ' + emailDetail : '');
+    const waktuTerkirimStr = waRes.ok ? nowStr : '';
+
     appendRowByHeaderMap_(sheet, {
       ID_Antrean: idAntrean,
       Waktu_Buat: nowStr,
       Jadwal_Kirim: nowStr,
-      Jenis_Pesan: String(payload.jenisPesan || 'Broadcast Langsung'),
-      ID_Donatur: String(payload.idDonatur || '-'),
-      Nama_Donatur: String(payload.namaDonatur || '-'),
+      Jenis_Pesan: jenisPesanStr,
+      ID_Donatur: idDonaturStr,
+      Nama_Donatur: namaDonaturStr,
       No_WA: waCheck.normalized,
       Isi_Pesan: messageText,
       Media_Url: mediaUrl,
-      Status: waRes.ok ? 'Terkirim' : 'Gagal',
-      Keterangan_Hasil: waRes.detail + (emailDetail ? ' | ' + emailDetail : ''),
-      Waktu_Terkirim: waRes.ok ? nowStr : ''
+      Status: statusStr,
+      Keterangan_Hasil: ketHasilStr,
+      Waktu_Terkirim: waktuTerkirimStr
     }, ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim'], []);
     SpreadsheetApp.flush();
+
+    createdAntreanItem = {
+      idAntrean: idAntrean,
+      waktuBuat: nowStr,
+      jadwalKirim: nowStr,
+      jenisPesan: jenisPesanStr,
+      idDonatur: idDonaturStr,
+      namaDonatur: namaDonaturStr,
+      noWa: waCheck.normalized,
+      isiPesan: messageText,
+      mediaUrl: mediaUrl,
+      status: statusStr,
+      keteranganHasil: ketHasilStr,
+      waktuTerkirim: waktuTerkirimStr
+    };
   } catch (logErr) {
     Logger.log('Info log broadcast: ' + logErr);
   }
@@ -3475,13 +3583,13 @@ function handleSendBroadcastSingle_(payload) {
     return {
       status: 'error',
       message: waRes.detail,
-      data: { ok: false, detail: waRes.detail, emailDetail: emailDetail }
+      data: { ok: false, detail: waRes.detail, emailDetail: emailDetail, antreanItem: createdAntreanItem }
     };
   }
   return {
     status: 'success',
     message: waRes.detail,
-    data: { ok: true, detail: waRes.detail, emailDetail: emailDetail }
+    data: { ok: true, detail: waRes.detail, emailDetail: emailDetail, antreanItem: createdAntreanItem }
   };
 }
 
@@ -3521,7 +3629,8 @@ function handleScheduleBroadcast_(payload) {
     message: queuedCount + ' pesan berhasil dimasukkan ke antrean broadcast terjadwal.',
     data: {
       queuedCount: queuedCount,
-      antreanPesan: readAntreanList_(ss)
+      antreanPesan: readAntreanList_(ss),
+      japriStats: computeJapriStats_(ss)
     }
   };
 }
@@ -3536,7 +3645,8 @@ function handleProcessQueueNow_() {
       : 'Belum ada pesan antrean yang jatuh tempo saat ini.',
     data: {
       processedCount: processedCount,
-      antreanPesan: readAntreanList_(ss)
+      antreanPesan: readAntreanList_(ss),
+      japriStats: computeJapriStats_(ss)
     }
   };
 }
@@ -3649,7 +3759,8 @@ function handleCancelScheduledMessage_(payload) {
         message: 'Pesan terjadwal ' + idAntrean + ' berhasil dibatalkan.',
         data: {
           idAntrean: idAntrean,
-          antreanPesan: readAntreanList_(ss)
+          antreanPesan: readAntreanList_(ss),
+          japriStats: computeJapriStats_(ss)
         }
       };
     }
@@ -4726,6 +4837,110 @@ function uploadAssetToDrive_(params) {
     url: file.getUrl(),
     directImageUrl: 'https://lh3.googleusercontent.com/d/' + fileId,
     savedFileName: finalFileName
+  };
+}
+
+function handleUploadBroadcastFlyer_(payload) {
+  let base64Data = String(payload.fileBase64 || '').trim();
+  let mimeType = String(payload.fileMimeType || 'image/jpeg').trim().toLowerCase();
+  const dataUriMatch = base64Data.match(/^data:([^;]+);base64,(.*)$/);
+  if (dataUriMatch) {
+    mimeType = String(dataUriMatch[1] || '').trim().toLowerCase();
+    base64Data = dataUriMatch[2];
+  }
+
+  if (!base64Data) {
+    return { status: 'error', message: 'Data file flyer masih kosong.' };
+  }
+
+  const allowedMimes = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp'
+  };
+  if (!allowedMimes[mimeType]) {
+    return { status: 'error', message: 'Format flyer tidak didukung. Gunakan gambar PNG, JPG, atau WEBP.' };
+  }
+
+  const bytes = Utilities.base64Decode(base64Data);
+  const MAX_BYTES = 4 * 1024 * 1024;
+  if (!bytes || bytes.length === 0) {
+    return { status: 'error', message: 'File flyer tidak berisi data gambar.' };
+  }
+  if (bytes.length > MAX_BYTES) {
+    return { status: 'error', message: 'Ukuran flyer melebihi batas maksimal 4 MB.' };
+  }
+
+  const rootFolder = getDriveTargetFolder_();
+  let flyerFolder = rootFolder;
+  const subIter = rootFolder.getFoldersByName('Flyer_Broadcast');
+  if (subIter.hasNext()) {
+    flyerFolder = subIter.next();
+  } else {
+    try {
+      flyerFolder = rootFolder.createFolder('Flyer_Broadcast');
+    } catch (e) {
+      flyerFolder = rootFolder;
+    }
+  }
+
+  const ext = allowedMimes[mimeType];
+  const ts = Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd_HHmmss');
+  const rawBaseName = String(payload.fileName || 'flyer').replace(/\.[^/.]+$/, '');
+  const cleanName = sanitizeFileToken_(rawBaseName).slice(0, 40) || 'flyer';
+  const finalFileName = 'FLYER_' + ts + '_' + cleanName + '.' + ext;
+
+  const blob = Utilities.newBlob(bytes, mimeType, finalFileName);
+  const file = flyerFolder.createFile(blob);
+
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (shareErr) {
+    Logger.log('Peringatan izin sharing flyer broadcast: ' + shareErr);
+  }
+
+  const fileId = file.getId();
+  return {
+    status: 'success',
+    message: 'Flyer broadcast berhasil diunggah ke Google Drive.',
+    data: {
+      fileId: fileId,
+      url: file.getUrl(),
+      directImageUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=s1200',
+      savedFileName: finalFileName
+    }
+  };
+}
+
+function handleSaveInviteTemplates_(payload) {
+  const rawList = Array.isArray(payload.waInviteTemplates) ? payload.waInviteTemplates : [];
+  const clean = rawList
+    .map(function (t) { return String(t || '').trim(); })
+    .filter(Boolean)
+    .slice(0, 20);
+
+  if (clean.length === 0) {
+    return { status: 'error', message: 'Minimal harus ada 1 variasi template ajakan donatur baru.' };
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  }
+
+  upsertSettingKey_(sheet, 'waInviteTemplates', JSON.stringify(clean));
+  SpreadsheetApp.flush();
+  invalidatePublicConfigCache_();
+
+  return {
+    status: 'success',
+    message: clean.length + ' variasi template ajakan donatur baru berhasil disimpan.',
+    data: {
+      config: loadConfigObject_(ss)
+    }
   };
 }
 

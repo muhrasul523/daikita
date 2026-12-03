@@ -181,6 +181,88 @@ export async function processBrandingImage(
   };
 }
 
+export async function processBroadcastFlyer(
+  file: File,
+  maxDimension = 1280
+): Promise<ProcessedUploadFile> {
+  const mime = (file.type || '').toLowerCase();
+  if (!mime.startsWith('image/') || mime === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg')) {
+    throw new Error('Flyer harus berupa gambar PNG, JPG, atau WEBP (bukan SVG atau dokumen).');
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Gambar flyer tidak dapat dibaca. Pastikan file tidak rusak.'));
+    image.src = rawDataUrl;
+  });
+
+  let { width, height } = img;
+  if (width > maxDimension || height > maxDimension) {
+    const ratio = Math.min(maxDimension / width, maxDimension / height);
+    width = Math.round(width * ratio);
+    height = Math.round(height * ratio);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser tidak mendukung pemrosesan gambar flyer.');
+  }
+
+  const keepPng = mime === 'image/png';
+  if (!keepPng) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    ctx.clearRect(0, 0, width, height);
+  }
+  ctx.drawImage(img, 0, 0, width, height);
+
+  let outMime = keepPng ? 'image/png' : 'image/jpeg';
+  let outExt = keepPng ? 'png' : 'jpg';
+  let dataUrl = keepPng
+    ? canvas.toDataURL('image/png')
+    : canvas.toDataURL('image/jpeg', 0.86);
+  let compressedBytes = estimateBase64Bytes(dataUrl);
+
+  // Jika PNG terlalu besar (> 2.5 MB), konversi ke JPEG kualitas tinggi agar unggah ke Drive & kirim WA cepat
+  if (keepPng && compressedBytes > 2.5 * 1024 * 1024) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    outMime = 'image/jpeg';
+    outExt = 'jpg';
+    dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    compressedBytes = estimateBase64Bytes(dataUrl);
+  }
+
+  if (compressedBytes > MAX_PDF_BYTES) {
+    dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    outMime = 'image/jpeg';
+    outExt = 'jpg';
+    compressedBytes = estimateBase64Bytes(dataUrl);
+  }
+
+  if (compressedBytes > MAX_PDF_BYTES) {
+    throw new Error('Ukuran gambar flyer melebihi batas maksimal 4 MB setelah kompresi.');
+  }
+
+  return {
+    base64: dataUrl,
+    mimeType: outMime,
+    extension: outExt,
+    originalSizeBytes: file.size,
+    compressedSizeBytes: compressedBytes,
+    previewUrl: dataUrl,
+    isPdf: false,
+    originalName: file.name,
+  };
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

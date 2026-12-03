@@ -438,6 +438,7 @@ export function renderMessageTemplate(
     '{perantara}': '-',
     '{lembaga}': sanitizeLegacyBrandText(config.namaLembaga || APP_BRAND_NAME),
     '{rekening}': formatRekeningLines(config.infoRekening),
+    '{link_daftar}': APP_PUBLIC_URL,
     '{link_konfirmasi}': portalUrl,
     '{bulan}': bulanLabel,
     '{link_grup}': groupLink || '-',

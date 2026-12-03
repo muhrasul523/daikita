@@ -65,6 +65,7 @@ export type DashboardGraphicSpec =
       leftAxisLabel: string;
       rightAxisLabel: string;
       highlightNote?: string;
+      valueFormat?: 'count' | 'currency';
     })
   | (GraphicBaseSpec & {
       kind: 'finance';
@@ -267,7 +268,8 @@ function drawGrowthChartBox(
   points: GraphicGrowthPoint[],
   leftAxisLabel: string,
   rightAxisLabel: string,
-  highlightNote?: string
+  highlightNote?: string,
+  valueFormat: 'count' | 'currency' = 'count'
 ): void {
   drawRoundedRect(ctx, x, y, w, h, 20);
   ctx.fillStyle = '#FFFFFF';
@@ -317,8 +319,9 @@ function drawGrowthChartBox(
     return;
   }
 
-  const padL = 62;
-  const padR = 64;
+  const isCurrency = valueFormat === 'currency';
+  const padL = isCurrency ? 68 : 62;
+  const padR = isCurrency ? 72 : 64;
   const padT = 62;
   const padB = 46;
   const plotX = x + padL;
@@ -326,12 +329,12 @@ function drawGrowthChartBox(
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
-  const maxNew = Math.max(4, ...points.map((p) => p.donaturBaru));
+  const maxNew = Math.max(isCurrency ? 100000 : 4, ...points.map((p) => p.donaturBaru));
   const cumVals = points.map((p) => p.kumulatifTotal);
-  const maxCumRaw = Math.max(5, ...cumVals);
+  const maxCumRaw = Math.max(isCurrency ? 100000 : 5, ...cumVals);
   const minCumRaw = Math.min(...cumVals);
-  const minCum = minCumRaw > 10 ? Math.max(0, Math.floor(minCumRaw * 0.9)) : 0;
-  const maxCum = Math.max(minCum + 5, maxCumRaw);
+  const minCum = minCumRaw > (isCurrency ? 100000 : 10) ? Math.max(0, Math.floor(minCumRaw * 0.9)) : 0;
+  const maxCum = Math.max(minCum + (isCurrency ? 50000 : 5), maxCumRaw);
 
   // Horizontal grid lines + axis labels
   [0, 0.25, 0.5, 0.75, 1].forEach((tick) => {
@@ -351,11 +354,11 @@ function drawGrowthChartBox(
     ctx.font = `600 12px ${FONT_FAMILY}`;
     ctx.fillStyle = '#64748B';
     ctx.textAlign = 'right';
-    ctx.fillText(String(leftVal), plotX - 10, gy + 4);
+    ctx.fillText(isCurrency ? formatCompactRpGraphic(leftVal) : String(leftVal), plotX - 10, gy + 4);
 
     ctx.fillStyle = '#0284C7';
     ctx.textAlign = 'left';
-    ctx.fillText(String(rightVal), plotX + plotW + 10, gy + 4);
+    ctx.fillText(isCurrency ? formatCompactRpGraphic(rightVal) : String(rightVal), plotX + plotW + 10, gy + 4);
   });
 
   const groupW = plotW / Math.max(points.length, 1);
@@ -378,10 +381,11 @@ function drawGrowthChartBox(
       ctx.fill();
 
       if (points.length <= 16) {
-        ctx.font = `700 12px ${FONT_FAMILY}`;
+        ctx.font = `700 11px ${FONT_FAMILY}`;
         ctx.fillStyle = '#065F46';
         ctx.textAlign = 'center';
-        ctx.fillText(`+${p.donaturBaru}`, gx + groupW / 2, Math.max(plotY + 12, barY - 6));
+        const topBarLabel = isCurrency ? formatCompactRpGraphic(p.donaturBaru) : `+${p.donaturBaru}`;
+        ctx.fillText(topBarLabel, gx + groupW / 2, Math.max(plotY + 12, barY - 6));
       }
     }
 
@@ -931,7 +935,8 @@ export function renderDashboardGraphicPng(spec: DashboardGraphicSpec): string {
       spec.points,
       spec.leftAxisLabel,
       spec.rightAxisLabel,
-      spec.highlightNote
+      spec.highlightNote,
+      spec.valueFormat || 'count'
     );
   } else if (spec.kind === 'finance') {
     const hasRatios = Boolean(spec.ratios && spec.ratios.length > 0);

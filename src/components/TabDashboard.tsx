@@ -2210,6 +2210,16 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
             onSelectMonth={setSelectedMonth}
             onSendAdminGroupReport={onSendAdminGroupReport}
             onNotify={onNotify}
+            lockedChartMode="dana_masuk"
+          />
+          <DashboardCharts
+            brandName={brandName}
+            donaturList={donaturList}
+            transaksiList={transaksiList}
+            selectedMonth={selectedMonth}
+            onSelectMonth={setSelectedMonth}
+            onSendAdminGroupReport={onSendAdminGroupReport}
+            onNotify={onNotify}
             lockedChartMode="keuangan"
           />
           {renderKomitmenSection()}

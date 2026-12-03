@@ -32,6 +32,7 @@ import {
   DEFAULT_EMAIL_TEMPLATE_DAFTAR,
   DEFAULT_EMAIL_TEMPLATE_REMINDER,
   DEFAULT_WA_FOLLOWUP_TEMPLATES,
+  DEFAULT_WA_INVITE_TEMPLATES,
   DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE,
   DEFAULT_WA_REMINDER_TEMPLATES,
   DEFAULT_WA_TEMPLATES,
@@ -85,6 +86,7 @@ const TEMPLATE_VARIABLES = [
   '{rekening}',
   '{lembaga}',
   '{link_konfirmasi}',
+  '{link_daftar}',
   '{bulan}',
   '{nama_grup}',
   '{link_grup}',
@@ -202,9 +204,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [waEndpointUrl, setWaEndpointUrl] = useState(config.waEndpointUrl);
   const [waApiKey, setWaApiKey] = useState(config.waApiKey || '');
   const [showWaKey, setShowWaKey] = useState(false);
-  const [waTemplateSubTab, setWaTemplateSubTab] = useState<'daftar' | 'followup' | 'reminder'>(
-    'daftar'
-  );
+  const [waTemplateSubTab, setWaTemplateSubTab] = useState<
+    'daftar' | 'followup' | 'reminder' | 'ajakan'
+  >('daftar');
   const [waTemplates, setWaTemplates] = useState<string[]>(config.waTemplates);
   const [waFollowupTemplates, setWaFollowupTemplates] = useState<string[]>(
     config.waFollowupTemplates
@@ -214,6 +216,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   );
   const [waReminderTemplates, setWaReminderTemplates] = useState<string[]>(
     config.waReminderTemplates
+  );
+  const [waInviteTemplates, setWaInviteTemplates] = useState<string[]>(
+    config.waInviteTemplates && config.waInviteTemplates.length > 0
+      ? config.waInviteTemplates
+      : DEFAULT_WA_INVITE_TEMPLATES
   );
   const [waGroupName, setWaGroupName] = useState(config.waGroupName || '');
   const [waGroupLink, setWaGroupLink] = useState(config.waGroupLink || '');
@@ -314,6 +321,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       config.waReminderTemplates && config.waReminderTemplates.length > 0
         ? [...config.waReminderTemplates]
         : [...DEFAULT_WA_REMINDER_TEMPLATES]
+    );
+    setWaInviteTemplates(
+      config.waInviteTemplates && config.waInviteTemplates.length > 0
+        ? [...config.waInviteTemplates]
+        : [...DEFAULT_WA_INVITE_TEMPLATES]
     );
     setWaGroupName(config.waGroupName || 'Grup Donatur DAIKITA — Dakwah Pelosok');
     setWaGroupLink(config.waGroupLink || '');
@@ -564,6 +576,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     const cleanWaTemplates = waTemplates.map((t) => t.trim()).filter(Boolean);
     const cleanFollowupTemplates = waFollowupTemplates.map((t) => t.trim()).filter(Boolean);
     const cleanReminderTemplates = waReminderTemplates.map((t) => t.trim()).filter(Boolean);
+    const cleanInviteTemplates = waInviteTemplates.map((t) => t.trim()).filter(Boolean);
 
     const safeEmailDaftar: EmailTemplateItem =
       emailTemplateDaftar.subject.trim() && emailTemplateDaftar.body.trim()
@@ -613,6 +626,10 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         cleanReminderTemplates.length > 0
           ? cleanReminderTemplates
           : DEFAULT_WA_REMINDER_TEMPLATES,
+      waInviteTemplates:
+        cleanInviteTemplates.length > 0
+          ? cleanInviteTemplates
+          : DEFAULT_WA_INVITE_TEMPLATES,
       waGroupName: waGroupName.trim() || 'Grup Donatur DAIKITA — Dakwah Pelosok',
       waGroupLink: waGroupLink.trim(),
       waGroupId: waGroupId.trim(),
@@ -1514,6 +1531,10 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                               key: 'reminder',
                               label: `Reminder Bulanan (${waReminderTemplates.length})`,
                             },
+                            {
+                              key: 'ajakan',
+                              label: `Ajakan Donatur (${waInviteTemplates.length})`,
+                            },
                           ] as const
                         ).map((sub) => (
                           <button
@@ -1544,10 +1565,15 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                               ...prev,
                               `Halo {sapaan} *{nama}*, mohon berkenan menyimpan nomor resmi *{lembaga}* ini agar tautan konfirmasi penyaluran donasi dapat diklik langsung dan notifikasi tersampaikan dengan baik.\n{link_grup_section}\n_Syukran wa jazakumullahu khairan._`,
                             ]);
-                          } else {
+                          } else if (waTemplateSubTab === 'reminder') {
                             setWaReminderTemplates((prev) => [
                               ...prev,
                               `Assalamu'alaikum {sapaan} *{nama}*, mengingatkan komitmen donasi tetap Dakwah Pelosok bulan *{bulan}* sebesar *{nominal}*.\n\n{rekening}\n{qris_note}\nKonfirmasi bukti transfer dapat dikirim melalui web: {link_konfirmasi} atau melalui japri admin via nomor ini.\n\n_Syukran wa jazakumullahu khairan._`,
+                            ]);
+                          } else {
+                            setWaInviteTemplates((prev) => [
+                              ...prev,
+                              `Assalamu'alaikum {sapaan} *{nama}*,\nMari ikut menebar kebaikan mendukung para dai di pelosok negeri melalui program Donatur Tetap *{lembaga}*.\n\nInsyaaAllah setiap amanah infak menjadi amal jariyah yang berkelanjutan.\nSilakan mendaftar secara mudah melalui link resmi berikut:\n{link_daftar}\n\n_Syukran wa jazakumullahu khairan._`,
                             ]);
                           }
                         }}
@@ -1599,12 +1625,23 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       </p>
                     )}
 
+                    {waTemplateSubTab === 'ajakan' && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 safe-wrap">
+                        Template khusus ajakan menjadi Donatur Tetap baru (untuk Broadcast). Buat
+                        beberapa variasi agar pesan antar penerima berbeda secara otomatis. Gunakan{' '}
+                        <code className="font-mono">{'{link_daftar}'}</code> untuk tautan halaman
+                        pendaftaran.
+                      </p>
+                    )}
+
                     <div className="space-y-3">
                       {(waTemplateSubTab === 'daftar'
                         ? waTemplates
                         : waTemplateSubTab === 'followup'
                         ? waFollowupTemplates
-                        : waReminderTemplates
+                        : waTemplateSubTab === 'reminder'
+                        ? waReminderTemplates
+                        : waInviteTemplates
                       ).map((tpl, idx, arr) => (
                         <div
                           key={`${waTemplateSubTab}-${idx}`}
@@ -1616,7 +1653,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                                 ? `Template Daftar Awal #${idx + 1}`
                                 : waTemplateSubTab === 'followup'
                                 ? `Template Arahan Save Nomor #${idx + 1}`
-                                : `Template Reminder Bulanan #${idx + 1}`}
+                                : waTemplateSubTab === 'reminder'
+                                ? `Template Reminder Bulanan #${idx + 1}`
+                                : `Template Ajakan Donatur Baru #${idx + 1}`}
                             </span>
                             {arr.length > 1 && (
                               <button
@@ -1628,8 +1667,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                                     setWaFollowupTemplates((prev) =>
                                       prev.filter((_, i) => i !== idx)
                                     );
-                                  } else {
+                                  } else if (waTemplateSubTab === 'reminder') {
                                     setWaReminderTemplates((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    );
+                                  } else {
+                                    setWaInviteTemplates((prev) =>
                                       prev.filter((_, i) => i !== idx)
                                     );
                                   }
@@ -1654,8 +1697,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                                 setWaFollowupTemplates((prev) =>
                                   prev.map((item, i) => (i === idx ? val : item))
                                 );
-                              } else {
+                              } else if (waTemplateSubTab === 'reminder') {
                                 setWaReminderTemplates((prev) =>
+                                  prev.map((item, i) => (i === idx ? val : item))
+                                );
+                              } else {
+                                setWaInviteTemplates((prev) =>
                                   prev.map((item, i) => (i === idx ? val : item))
                                 );
                               }

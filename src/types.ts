@@ -101,6 +101,8 @@ export interface LembagaConfig {
   waFollowupDelaySec: number;
   /** Template WA Notifikasi Pengingat / Reminder Bulanan */
   waReminderTemplates: string[];
+  /** Template WA Khusus Ajakan Donatur Baru (dapat ditambah & dirotasi) */
+  waInviteTemplates: string[];
   /** Pengaturan Grup WhatsApp Donatur */
   showWaGroupPublic: boolean;
   waGroupName: string;
@@ -192,6 +194,12 @@ export interface ScheduledMessageItem {
   waktuTerkirim: string;
 }
 
+export interface JapriStatEntry {
+  sentCount: number;
+  pendingCount: number;
+  lastSentAt?: string;
+}
+
 export interface AppDataState {
   config: LembagaConfig;
   donatur: Donatur[];
@@ -199,6 +207,7 @@ export interface AppDataState {
   panitia: Panitia[];
   antreanPesan?: ScheduledMessageItem[];
   adminAkses?: AdminAkses[];
+  japriStats?: Record<string, JapriStatEntry>;
 }
 
 export interface RegisterDonaturPayload {
@@ -291,6 +300,7 @@ export interface SavePengaturanPayload {
   waFollowupTemplates: string[];
   waFollowupDelaySec: number;
   waReminderTemplates: string[];
+  waInviteTemplates?: string[];
   showWaGroupPublic: boolean;
   waGroupName: string;
   waGroupLink: string;
@@ -328,10 +338,24 @@ export interface SendBroadcastSinglePayload {
   email?: string;
   messageText: string;
   mediaUrl?: string;
+  mediaCaption?: string;
   jenisPesan?: string;
   sendEmailReminder?: boolean;
   emailSubject?: string;
   emailBody?: string;
+}
+
+export interface UploadFlyerPayload {
+  fileBase64: string;
+  fileMimeType: string;
+  fileName: string;
+}
+
+export interface UploadFlyerResult {
+  fileId: string;
+  url: string;
+  directImageUrl: string;
+  savedFileName: string;
 }
 
 export interface ScheduleBroadcastItemPayload {

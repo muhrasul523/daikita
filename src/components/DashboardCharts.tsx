@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   BarChart3,
   CalendarDays,
+  Coins,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -43,15 +44,22 @@ interface DashboardChartsProps {
   ) => Promise<{ ok: boolean; message: string; imageUrl?: string }>;
   onNotify?: (type: ToastMessage['type'], title: string, description?: string) => void;
   /** Jika diisi, kunci tampilan hanya ke mode tertentu (berguna saat mode "Semua Rekap") */
-  lockedChartMode?: 'pertambahan' | 'keuangan';
+  lockedChartMode?: 'pertambahan' | 'dana_masuk' | 'keuangan';
 }
 
-type ChartMode = 'pertambahan' | 'keuangan';
+type ChartMode = 'pertambahan' | 'dana_masuk' | 'keuangan';
 type GrowthGranularity = 'harian' | 'pekanan' | 'bulanan';
 type DailyRange = '14d' | '30d' | 'month';
 type WeeklyRange = '8w' | '12w' | 'month';
 type MonthlyRange = '6m' | '12m' | 'year';
 type GrowthSortField = 'key' | 'donaturBaru' | 'potensiBaruRp' | 'kumulatifTotal';
+type DanaMasukSortField =
+  | 'key'
+  | 'txCount'
+  | 'danaTetapValidRp'
+  | 'danaTambahanValidRp'
+  | 'danaValidRp'
+  | 'kumulatifValidRp';
 
 interface GrowthPoint {
   key: string;
@@ -62,6 +70,20 @@ interface GrowthPoint {
   donaturBaru: number;
   potensiBaruRp: number;
   kumulatifTotal: number;
+  ym?: string;
+}
+
+interface DanaMasukPoint {
+  key: string;
+  shortLabel: string;
+  fullLabel: string;
+  rangeStart: string;
+  rangeEnd: string;
+  txCount: number;
+  danaTetapValidRp: number;
+  danaTambahanValidRp: number;
+  danaValidRp: number;
+  kumulatifValidRp: number;
   ym?: string;
 }
 
@@ -183,6 +205,17 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
   const [growthSortDir, setGrowthSortDir] = useState<'asc' | 'desc'>('desc');
   const [growthPage, setGrowthPage] = useState(1);
   const [growthPageSize, setGrowthPageSize] = useState<PageSizeOption>(10);
+
+  // Controls untuk Dana Masuk Valid (berdasarkan tanggal konfirmasi)
+  const [danaGranularity, setDanaGranularity] = useState<GrowthGranularity>('harian');
+  const [danaDailyRange, setDanaDailyRange] = useState<DailyRange>('14d');
+  const [danaWeeklyRange, setDanaWeeklyRange] = useState<WeeklyRange>('8w');
+  const [danaMonthlyRange, setDanaMonthlyRange] = useState<MonthlyRange>('6m');
+  const [hoveredDanaKey, setHoveredDanaKey] = useState<string | null>(null);
+  const [danaSortField, setDanaSortField] = useState<DanaMasukSortField>('key');
+  const [danaSortDir, setDanaSortDir] = useState<'asc' | 'desc'>('desc');
+  const [danaPage, setDanaPage] = useState(1);
+  const [danaPageSize, setDanaPageSize] = useState<PageSizeOption>(10);
 
   // Controls untuk Arus Dana Bulanan
   const [financeRange, setFinanceRange] = useState<MonthlyRange>('6m');
@@ -438,6 +471,320 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
     setGrowthPage(1);
   };
 
+  // ==================== SERIES 1B: DANA MASUK VALID BERDASARKAN TANGGAL KONFIRMASI ====================
+  const verifiedIncomeRows = useMemo(() => {
+    return transaksiList
+      .filter((t) => t.statusVerifikasi === 'Valid')
+      .map((t) => {
+        const confirmIso =
+          extractIsoDateFromDateStr(t.waktuInput) || extractIsoDateFromDateStr(t.tanggalTransfer);
+        const confirmYm = confirmIso
+          ? confirmIso.slice(0, 7)
+          : extractYearMonthFromDateStr(t.waktuInput) ||
+            extractYearMonthFromDateStr(t.tanggalTransfer);
+        const totalRp = Math.max(0, t.nominalTransfer || 0);
+        const tambahanRp =
+          t.jenisDonatur === 'Umum' || t.idDonatur === 'UMUM'
+            ? totalRp
+            : Math.min(totalRp, Math.max(0, t.donasiLainnya || 0));
+        const tetapRp = Math.max(0, totalRp - tambahanRp);
+        return {
+          confirmIso,
+          confirmYm,
+          totalRp,
+          tetapRp,
+          tambahanRp,
+        };
+      });
+  }, [transaksiList]);
+
+  const danaMasukSeries = useMemo<DanaMasukPoint[]>(() => {
+    const undatedValidRp = verifiedIncomeRows
+      .filter((r) => !r.confirmIso && !r.confirmYm)
+      .reduce((s, r) => s + r.totalRp, 0);
+
+    if (danaGranularity === 'harian') {
+      let startIso: string;
+      let endIso: string;
+      if (danaDailyRange === 'month') {
+        startIso = `${safeSelectedMonth}-01`;
+        endIso = getMonthEndIso(safeSelectedMonth);
+      } else {
+        const count = danaDailyRange === '30d' ? 30 : 14;
+        endIso = anchorIsoDate;
+        startIso = addDaysIso(endIso, -(count - 1));
+      }
+
+      const dayMap = new Map<
+        string,
+        { txCount: number; tetapRp: number; tambahanRp: number; totalRp: number }
+      >();
+      let baselineBefore = undatedValidRp;
+
+      verifiedIncomeRows.forEach((r) => {
+        if (!r.confirmIso) return;
+        if (r.confirmIso < startIso) {
+          baselineBefore += r.totalRp;
+        } else if (r.confirmIso <= endIso) {
+          const cur = dayMap.get(r.confirmIso) || {
+            txCount: 0,
+            tetapRp: 0,
+            tambahanRp: 0,
+            totalRp: 0,
+          };
+          cur.txCount += 1;
+          cur.tetapRp += r.tetapRp;
+          cur.tambahanRp += r.tambahanRp;
+          cur.totalRp += r.totalRp;
+          dayMap.set(r.confirmIso, cur);
+        }
+      });
+
+      const points: DanaMasukPoint[] = [];
+      let runningValid = baselineBefore;
+      let cursor = startIso;
+      while (cursor <= endIso) {
+        const bucket = dayMap.get(cursor) || {
+          txCount: 0,
+          tetapRp: 0,
+          tambahanRp: 0,
+          totalRp: 0,
+        };
+        runningValid += bucket.totalRp;
+        points.push({
+          key: cursor,
+          shortLabel: formatDayMonthShort(cursor),
+          fullLabel: formatTanggalIndo(cursor),
+          rangeStart: cursor,
+          rangeEnd: cursor,
+          txCount: bucket.txCount,
+          danaTetapValidRp: bucket.tetapRp,
+          danaTambahanValidRp: bucket.tambahanRp,
+          danaValidRp: bucket.totalRp,
+          kumulatifValidRp: runningValid,
+        });
+        cursor = addDaysIso(cursor, 1);
+      }
+      return points;
+    }
+
+    if (danaGranularity === 'pekanan') {
+      const weeks: { startIso: string; endIso: string }[] = [];
+      if (danaWeeklyRange === 'month') {
+        const monthStart = `${safeSelectedMonth}-01`;
+        const monthEnd = getMonthEndIso(safeSelectedMonth);
+        let curStart = monthStart;
+        while (curStart <= monthEnd) {
+          const d = parseIsoLocal(curStart);
+          const day = d.getDay();
+          const daysToSunday = day === 0 ? 0 : 7 - day;
+          let curEnd = addDaysIso(curStart, daysToSunday);
+          if (curEnd > monthEnd) curEnd = monthEnd;
+          weeks.push({ startIso: curStart, endIso: curEnd });
+          curStart = addDaysIso(curEnd, 1);
+        }
+      } else {
+        const count = danaWeeklyRange === '12w' ? 12 : 8;
+        const latestMonday = getMondayIso(anchorIsoDate);
+        for (let i = count - 1; i >= 0; i--) {
+          const startIso = addDaysIso(latestMonday, -i * 7);
+          const endIso = addDaysIso(startIso, 6);
+          weeks.push({ startIso, endIso });
+        }
+      }
+
+      if (weeks.length === 0) return [];
+      const firstStart = weeks[0].startIso;
+      let runningValid = undatedValidRp;
+      verifiedIncomeRows.forEach((r) => {
+        if (r.confirmIso && r.confirmIso < firstStart) runningValid += r.totalRp;
+      });
+
+      return weeks.map((w, idx) => {
+        let txCount = 0;
+        let tetapRp = 0;
+        let tambahanRp = 0;
+        let totalRp = 0;
+        verifiedIncomeRows.forEach((r) => {
+          if (r.confirmIso && r.confirmIso >= w.startIso && r.confirmIso <= w.endIso) {
+            txCount += 1;
+            tetapRp += r.tetapRp;
+            tambahanRp += r.tambahanRp;
+            totalRp += r.totalRp;
+          }
+        });
+        runningValid += totalRp;
+        return {
+          key: w.startIso,
+          shortLabel:
+            danaWeeklyRange === 'month' ? `P${idx + 1}` : formatDayMonthShort(w.startIso),
+          fullLabel: formatWeekRangeLabel(w.startIso, w.endIso),
+          rangeStart: w.startIso,
+          rangeEnd: w.endIso,
+          txCount,
+          danaTetapValidRp: tetapRp,
+          danaTambahanValidRp: tambahanRp,
+          danaValidRp: totalRp,
+          kumulatifValidRp: runningValid,
+        };
+      });
+    }
+
+    // Bulanan berdasarkan tanggal konfirmasi
+    let ymKeys: string[];
+    if (danaMonthlyRange === 'year') {
+      ymKeys = buildMonthSequence(`${safeSelectedMonth.slice(0, 4)}-01`, 12);
+    } else {
+      const count = danaMonthlyRange === '12m' ? 12 : 6;
+      const startYm = getAdjacentYearMonth(safeSelectedMonth, -(count - 1));
+      ymKeys = buildMonthSequence(startYm, count);
+    }
+
+    const firstYm = ymKeys[0];
+    let runningValid = undatedValidRp;
+    const monthMap = new Map<
+      string,
+      { txCount: number; tetapRp: number; tambahanRp: number; totalRp: number }
+    >();
+
+    verifiedIncomeRows.forEach((r) => {
+      if (!r.confirmYm) return;
+      if (r.confirmYm < firstYm) {
+        runningValid += r.totalRp;
+      } else {
+        const cur = monthMap.get(r.confirmYm) || {
+          txCount: 0,
+          tetapRp: 0,
+          tambahanRp: 0,
+          totalRp: 0,
+        };
+        cur.txCount += 1;
+        cur.tetapRp += r.tetapRp;
+        cur.tambahanRp += r.tambahanRp;
+        cur.totalRp += r.totalRp;
+        monthMap.set(r.confirmYm, cur);
+      }
+    });
+
+    return ymKeys.map((ym) => {
+      const bucket = monthMap.get(ym) || {
+        txCount: 0,
+        tetapRp: 0,
+        tambahanRp: 0,
+        totalRp: 0,
+      };
+      runningValid += bucket.totalRp;
+      return {
+        key: ym,
+        shortLabel: formatBulanShortLabel(ym),
+        fullLabel: formatBulanLabel(ym),
+        rangeStart: `${ym}-01`,
+        rangeEnd: getMonthEndIso(ym),
+        txCount: bucket.txCount,
+        danaTetapValidRp: bucket.tetapRp,
+        danaTambahanValidRp: bucket.tambahanRp,
+        danaValidRp: bucket.totalRp,
+        kumulatifValidRp: runningValid,
+        ym,
+      };
+    });
+  }, [
+    verifiedIncomeRows,
+    danaGranularity,
+    danaDailyRange,
+    danaWeeklyRange,
+    danaMonthlyRange,
+    safeSelectedMonth,
+    anchorIsoDate,
+  ]);
+
+  useEffect(() => {
+    setDanaPage(1);
+    setHoveredDanaKey(null);
+  }, [danaGranularity, danaDailyRange, danaWeeklyRange, danaMonthlyRange, safeSelectedMonth]);
+
+  const danaSummary = useMemo(() => {
+    const totalValidRp = danaMasukSeries.reduce((s, p) => s + p.danaValidRp, 0);
+    const totalTetapValidRp = danaMasukSeries.reduce((s, p) => s + p.danaTetapValidRp, 0);
+    const totalTambahanValidRp = danaMasukSeries.reduce((s, p) => s + p.danaTambahanValidRp, 0);
+    const totalTxCount = danaMasukSeries.reduce((s, p) => s + p.txCount, 0);
+    const avgPerPeriod =
+      danaMasukSeries.length > 0 ? Math.round(totalValidRp / danaMasukSeries.length) : 0;
+    let peak: DanaMasukPoint | null = danaMasukSeries[0] || null;
+    danaMasukSeries.forEach((p) => {
+      if (!peak || p.danaValidRp > peak.danaValidRp) peak = p;
+    });
+    return {
+      totalValidRp,
+      totalTetapValidRp,
+      totalTambahanValidRp,
+      totalTxCount,
+      avgPerPeriod,
+      peak,
+    };
+  }, [danaMasukSeries]);
+
+  const activeDanaPoint = useMemo(() => {
+    if (danaMasukSeries.length === 0) return null;
+    if (hoveredDanaKey) {
+      return (
+        danaMasukSeries.find((p) => p.key === hoveredDanaKey) ||
+        danaMasukSeries[danaMasukSeries.length - 1]
+      );
+    }
+    if (danaGranularity === 'bulanan') {
+      return (
+        danaMasukSeries.find((p) => p.ym === safeSelectedMonth) ||
+        danaMasukSeries[danaMasukSeries.length - 1]
+      );
+    }
+    return danaMasukSeries[danaMasukSeries.length - 1];
+  }, [danaMasukSeries, hoveredDanaKey, danaGranularity, safeSelectedMonth]);
+
+  const sortedDanaRows = useMemo(() => {
+    const dir = danaSortDir === 'asc' ? 1 : -1;
+    return [...danaMasukSeries].sort((a, b) => {
+      let cmp = 0;
+      switch (danaSortField) {
+        case 'key':
+          cmp = a.key.localeCompare(b.key);
+          break;
+        case 'txCount':
+          cmp = a.txCount - b.txCount;
+          break;
+        case 'danaTetapValidRp':
+          cmp = a.danaTetapValidRp - b.danaTetapValidRp;
+          break;
+        case 'danaTambahanValidRp':
+          cmp = a.danaTambahanValidRp - b.danaTambahanValidRp;
+          break;
+        case 'danaValidRp':
+          cmp = a.danaValidRp - b.danaValidRp;
+          break;
+        case 'kumulatifValidRp':
+          cmp = a.kumulatifValidRp - b.kumulatifValidRp;
+          break;
+      }
+      if (cmp === 0) return b.key.localeCompare(a.key);
+      return cmp * dir;
+    });
+  }, [danaMasukSeries, danaSortField, danaSortDir]);
+
+  const paginatedDanaRows = useMemo(
+    () => slicePaginated(sortedDanaRows, danaPage, danaPageSize),
+    [sortedDanaRows, danaPage, danaPageSize]
+  );
+
+  const handleDanaSort = (field: DanaMasukSortField) => {
+    if (danaSortField === field) {
+      setDanaSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setDanaSortField(field);
+      setDanaSortDir('desc');
+    }
+    setDanaPage(1);
+  };
+
   // ==================== SERIES 2: ARUS DANA BULANAN ====================
   const financeMonthKeys = useMemo(() => {
     if (financeRange === 'year') {
@@ -602,6 +949,38 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
     [growthSeries, growthGroupW, minCum, maxCum, padL, padT, plotH]
   );
 
+  // Dana Masuk Valid scales (dual axes: bars = valid inflow per period, line = cumulative valid)
+  const maxDanaPeriodRp = useMemo(
+    () => Math.max(100_000, ...danaMasukSeries.map((p) => p.danaValidRp)),
+    [danaMasukSeries]
+  );
+  const { minDanaCum, maxDanaCum } = useMemo(() => {
+    if (danaMasukSeries.length === 0) return { minDanaCum: 0, maxDanaCum: 100_000 };
+    const vals = danaMasukSeries.map((p) => p.kumulatifValidRp);
+    const maxV = Math.max(100_000, ...vals);
+    const minV = Math.min(...vals);
+    const floor = minV > 100_000 ? Math.max(0, Math.floor(minV * 0.9)) : 0;
+    return { minDanaCum: floor, maxDanaCum: Math.max(floor + 50_000, maxV) };
+  }, [danaMasukSeries]);
+
+  const danaGroupW = plotW / Math.max(danaMasukSeries.length, 1);
+  const danaLabelStep =
+    danaMasukSeries.length > 22 ? 3 : danaMasukSeries.length > 14 ? 2 : 1;
+
+  const danaLinePoints = useMemo(
+    () =>
+      danaMasukSeries
+        .map((p, i) => {
+          const cx = padL + danaGroupW * i + danaGroupW / 2;
+          const ratio =
+            (p.kumulatifValidRp - minDanaCum) / Math.max(1, maxDanaCum - minDanaCum);
+          const cy = padT + plotH - ratio * plotH;
+          return `${cx.toFixed(1)},${cy.toFixed(1)}`;
+        })
+        .join(' '),
+    [danaMasukSeries, danaGroupW, minDanaCum, maxDanaCum, padL, padT, plotH]
+  );
+
   // Finance chart scale
   const maxFinanceRp = useMemo(() => {
     let maxVal = 100_000;
@@ -653,6 +1032,32 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
     financeRange === '6m'
       ? '6 Bulan Terakhir'
       : financeRange === '12m'
+      ? '12 Bulan Terakhir'
+      : `Tahun ${safeSelectedMonth.slice(0, 4)}`;
+
+  const danaGranularityLabel =
+    danaGranularity === 'harian'
+      ? 'Harian'
+      : danaGranularity === 'pekanan'
+      ? 'Pekanan'
+      : 'Bulanan';
+
+  const activeDanaRangeLabel =
+    danaGranularity === 'harian'
+      ? danaDailyRange === '14d'
+        ? '14 Hari Terakhir'
+        : danaDailyRange === '30d'
+        ? '30 Hari Terakhir'
+        : `Bulan ${formatBulanLabel(safeSelectedMonth)}`
+      : danaGranularity === 'pekanan'
+      ? danaWeeklyRange === '8w'
+        ? '8 Pekan Terakhir'
+        : danaWeeklyRange === '12w'
+        ? '12 Pekan Terakhir'
+        : `Bulan ${formatBulanLabel(safeSelectedMonth)}`
+      : danaMonthlyRange === '6m'
+      ? '6 Bulan Terakhir'
+      : danaMonthlyRange === '12m'
       ? '12 Bulan Terakhir'
       : `Tahun ${safeSelectedMonth.slice(0, 4)}`;
 
@@ -743,6 +1148,102 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
         rightAxisLabel: 'Akumulasi Total (sumbu kanan)',
         highlightNote: `Puncak: ${peakText}`,
         footerNote: `Filter aktif: ${granularityLabel} · ${activeGrowthRangeLabel} · Acuan ${formatBulanLabel(safeSelectedMonth)}`,
+      },
+    };
+  };
+
+  const buildDanaMasukReport = (fromTable = false): DashboardReportBundle => {
+    const unit =
+      danaGranularity === 'harian' ? 'hari' : danaGranularity === 'pekanan' ? 'pekan' : 'bulan';
+    const latestCumRp = danaMasukSeries[danaMasukSeries.length - 1]?.kumulatifValidRp || 0;
+    const peakText = danaSummary.peak
+      ? `${danaSummary.peak.fullLabel} (${formatRupiah(danaSummary.peak.danaValidRp)})`
+      : '-';
+    const sortLabelMap: Record<DanaMasukSortField, string> = {
+      key: 'Tanggal / Periode',
+      txCount: 'Transaksi Valid',
+      danaTetapValidRp: 'Donasi Tetap',
+      danaTambahanValidRp: 'Umum & Insidentil',
+      danaValidRp: 'Dana Masuk Valid',
+      kumulatifValidRp: 'Akumulasi Valid',
+    };
+    const title = fromTable
+      ? `Tabel & Grafik Dana Masuk Valid — ${danaGranularityLabel} (${activeDanaRangeLabel})`
+      : `Dana Masuk Valid (Tgl Konfirmasi) — ${danaGranularityLabel} (${activeDanaRangeLabel})`;
+
+    const rowsSource = fromTable ? sortedDanaRows : [...danaMasukSeries].reverse();
+    const previewRows = rowsSource.slice(0, 12);
+    const lines = [
+      `*[${brandName}] ${title}*`,
+      `Acuan Tanggal: Tanggal Konfirmasi (Hanya Transaksi Terverifikasi Valid)`,
+      `Periode Fokus: ${formatBulanLabel(safeSelectedMonth)} · Dicetak: ${formatNowIndoStamp()}`,
+      ...(fromTable
+        ? [
+            `Urutan Tabel: ${sortLabelMap[danaSortField]} (${danaSortDir === 'desc' ? 'Tertinggi/Terbaru' : 'Terendah/Terlama'})`,
+          ]
+        : []),
+      '',
+      `• Total Dana Masuk Valid (Rentang Ini): *${formatRupiah(danaSummary.totalValidRp)}* (${danaSummary.totalTxCount} transaksi)`,
+      `  ↳ Komitmen Donatur Tetap: *${formatRupiah(danaSummary.totalTetapValidRp)}*`,
+      `  ↳ Umum & Insidentil: *${formatRupiah(danaSummary.totalTambahanValidRp)}*`,
+      `• Rata-rata / ${unit}: *${formatRupiah(danaSummary.avgPerPeriod)}*`,
+      `• Puncak Dana Masuk: ${peakText}`,
+      `• Akumulasi Total Dana Valid: *${formatRupiah(latestCumRp)}*`,
+      '',
+      `*Rincian (${previewRows.length} dari ${rowsSource.length} ${unit}):*`,
+      ...previewRows.map(
+        (r) =>
+          `- ${r.fullLabel}: *${formatRupiah(r.danaValidRp)}* (${r.txCount} trx · Tetap ${formatRupiah(r.danaTetapValidRp)}) · Akumulasi ${formatRupiah(r.kumulatifValidRp)}`
+      ),
+    ];
+
+    return {
+      title,
+      fileName: `Dana_Masuk_Valid_${danaGranularityLabel}_${safeSelectedMonth}`,
+      messageText: lines.join('\n'),
+      graphicSpec: {
+        kind: 'growth',
+        brandName,
+        title,
+        subtitle: `Rekap dana terverifikasi Valid dikelompokkan berdasarkan tanggal konfirmasi (${danaGranularityLabel.toLowerCase()})`,
+        filterBadge: `Filter: ${danaGranularityLabel} · ${activeDanaRangeLabel} · Hanya Valid`,
+        valueFormat: 'currency',
+        kpis: [
+          {
+            label: 'Total Dana Valid',
+            value: formatRupiah(danaSummary.totalValidRp),
+            sublabel: `${danaSummary.totalTxCount} transaksi terverifikasi`,
+            accent: 'emerald',
+          },
+          {
+            label: 'Tetap vs Umum/Insid',
+            value: formatRupiah(danaSummary.totalTetapValidRp),
+            sublabel: `+ Umum/Insid ${formatRupiah(danaSummary.totalTambahanValidRp)}`,
+            accent: 'teal',
+          },
+          {
+            label: `Rata-rata / ${unit}`,
+            value: formatRupiah(danaSummary.avgPerPeriod),
+            sublabel: `Puncak: ${peakText}`,
+            accent: 'sky',
+          },
+          {
+            label: 'Akumulasi Total Valid',
+            value: formatRupiah(latestCumRp),
+            sublabel: 'Per akhir rentang',
+            accent: 'slate',
+          },
+        ],
+        points: danaMasukSeries.map((p) => ({
+          shortLabel: p.shortLabel,
+          fullLabel: p.fullLabel,
+          donaturBaru: p.danaValidRp,
+          kumulatifTotal: p.kumulatifValidRp,
+        })),
+        leftAxisLabel: 'Dana Valid Masuk (sumbu kiri)',
+        rightAxisLabel: 'Akumulasi Dana Valid (sumbu kanan)',
+        highlightNote: `Puncak: ${peakText}`,
+        footerNote: `Tgl Konfirmasi · Hanya Valid · ${danaGranularityLabel} · ${activeDanaRangeLabel}`,
       },
     };
   };
@@ -1071,18 +1572,24 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               {effectiveMode === 'pertambahan' ? (
                 <TrendingUp className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              ) : effectiveMode === 'dana_masuk' ? (
+                <Coins className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
               ) : (
                 <BarChart3 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
               )}
               <span>
                 {effectiveMode === 'pertambahan'
                   ? `Pertambahan Donatur (${granularityLabel})`
+                  : effectiveMode === 'dana_masuk'
+                  ? `Dana Masuk Valid (${danaGranularityLabel} · Tgl Konfirmasi)`
                   : 'Grafik Arus Dana & Komitmen Bulanan'}
               </span>
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 safe-wrap">
               {effectiveMode === 'pertambahan'
                 ? 'Pantau pendaftaran donatur tetap baru dan akumulasi pertumbuhan secara harian, pekanan, maupun bulanan.'
+                : effectiveMode === 'dana_masuk'
+                ? 'Rekap pemasukan yang sudah diverifikasi (Valid) dikelompokkan berdasarkan tanggal konfirmasi harian, pekanan, maupun bulanan.'
                 : 'Perbandingan potensi komitmen aktif, dana valid masuk, pending, serta donasi umum & insidentil.'}
             </p>
           </div>
@@ -1091,7 +1598,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
           {/* Switcher Mode Grafik (disembunyikan jika dikunci pada mode Semua Rekap) */}
           {!lockedChartMode && (
             <div
-              className="inline-flex items-center gap-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 p-1"
+              className="inline-flex flex-wrap items-center gap-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 p-1"
               role="tablist"
               aria-label="Pilih jenis grafik utama"
             >
@@ -1108,6 +1615,20 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
               >
                 <Users className="h-3.5 w-3.5 shrink-0" />
                 <span>Pertambahan Donatur</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === 'dana_masuk'}
+                onClick={() => setChartMode('dana_masuk')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  effectiveMode === 'dana_masuk'
+                    ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Coins className="h-3.5 w-3.5 shrink-0" />
+                <span>Dana Masuk (Valid)</span>
               </button>
               <button
                 type="button"
@@ -1160,11 +1681,21 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/60 dark:border-slate-700/60">
           <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            Notifikasi Grup Admin ({effectiveMode === 'pertambahan' ? `${granularityLabel} · ${activeGrowthRangeLabel}` : activeFinanceRangeLabel}):
+            Notifikasi Grup Admin (
+            {effectiveMode === 'pertambahan'
+              ? `${granularityLabel} · ${activeGrowthRangeLabel}`
+              : effectiveMode === 'dana_masuk'
+              ? `${danaGranularityLabel} · ${activeDanaRangeLabel}`
+              : activeFinanceRangeLabel}
+            ):
           </span>
           <DashboardReportActions
             buildReport={() =>
-              effectiveMode === 'pertambahan' ? buildGrowthReport(false) : buildFinanceReport()
+              effectiveMode === 'pertambahan'
+                ? buildGrowthReport(false)
+                : effectiveMode === 'dana_masuk'
+                ? buildDanaMasukReport(false)
+                : buildFinanceReport()
             }
             onSendAdminGroupReport={onSendAdminGroupReport}
             onNotify={onNotify}
@@ -1621,6 +2152,509 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                     granularity === 'harian'
                       ? 'hari'
                       : granularity === 'pekanan'
+                      ? 'pekan'
+                      : 'bulan'
+                  }
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== KONTEN MODE 1B: DANA MASUK VALID (TANGGAL KONFIRMASI) ==================== */}
+      {effectiveMode === 'dana_masuk' && (
+        <div className="p-5 sm:p-6 space-y-5">
+          {/* Baris Filter Granularitas & Rentang */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              className="inline-flex items-center gap-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 p-1 w-fit"
+              role="group"
+              aria-label="Pilih periode dana masuk valid"
+            >
+              {(
+                [
+                  { key: 'harian', label: 'Harian' },
+                  { key: 'pekanan', label: 'Pekanan' },
+                  { key: 'bulanan', label: 'Bulanan' },
+                ] as const
+              ).map((g) => (
+                <button
+                  key={g.key}
+                  type="button"
+                  onClick={() => setDanaGranularity(g.key)}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                    danaGranularity === g.key
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex items-center gap-1 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/60 p-1 w-fit">
+              <CalendarDays className="h-3.5 w-3.5 text-slate-400 ml-2 mr-1 shrink-0" />
+              {danaGranularity === 'harian' &&
+                (
+                  [
+                    { key: '14d', label: '14 Hari' },
+                    { key: '30d', label: '30 Hari' },
+                    { key: 'month', label: formatBulanShortLabel(safeSelectedMonth) },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setDanaDailyRange(opt.key)}
+                    className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      danaDailyRange === opt.key
+                        ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+
+              {danaGranularity === 'pekanan' &&
+                (
+                  [
+                    { key: '8w', label: '8 Pekan' },
+                    { key: '12w', label: '12 Pekan' },
+                    { key: 'month', label: formatBulanShortLabel(safeSelectedMonth) },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setDanaWeeklyRange(opt.key)}
+                    className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      danaWeeklyRange === opt.key
+                        ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+
+              {danaGranularity === 'bulanan' &&
+                (
+                  [
+                    { key: '6m', label: '6 Bulan' },
+                    { key: '12m', label: '12 Bulan' },
+                    { key: 'year', label: `Tahun ${safeSelectedMonth.slice(0, 4)}` },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setDanaMonthlyRange(opt.key)}
+                    className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      danaMonthlyRange === opt.key
+                        ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+            </div>
+          </div>
+
+          {/* Sorotan Ringkas Dana Valid */}
+          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/50 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 tabular-nums">
+              <span>
+                Total Valid (Rentang Ini):{' '}
+                <strong className="text-emerald-700 dark:text-emerald-300">
+                  {formatRupiah(danaSummary.totalValidRp)}
+                </strong>{' '}
+                <span className="text-slate-500 dark:text-slate-400">
+                  ({danaSummary.totalTxCount} trx)
+                </span>
+              </span>
+              <span>
+                Tetap:{' '}
+                <strong className="text-teal-700 dark:text-teal-300">
+                  {formatRupiah(danaSummary.totalTetapValidRp)}
+                </strong>
+              </span>
+              <span>
+                Umum &amp; Insidentil:{' '}
+                <strong className="text-sky-700 dark:text-sky-300">
+                  {formatRupiah(danaSummary.totalTambahanValidRp)}
+                </strong>
+              </span>
+              <span>
+                Rata-rata:{' '}
+                <strong className="text-slate-800 dark:text-slate-100">
+                  {formatRupiah(danaSummary.avgPerPeriod)} /{' '}
+                  {danaGranularity === 'harian'
+                    ? 'hari'
+                    : danaGranularity === 'pekanan'
+                    ? 'pekan'
+                    : 'bln'}
+                </strong>
+              </span>
+            </div>
+            {activeDanaPoint && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums border-t md:border-t-0 md:border-l border-slate-200/80 dark:border-slate-700/80 pt-2 md:pt-0 md:pl-4">
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {activeDanaPoint.fullLabel}:
+                </span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                  {formatRupiah(activeDanaPoint.danaValidRp)} ({activeDanaPoint.txCount} trx)
+                </span>
+                <span>Akumulasi {formatRupiah(activeDanaPoint.kumulatifValidRp)}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Grafik SVG Dana Masuk Valid + Akumulasi */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                Hanya transaksi berstatus <strong>Valid</strong>, dikelompokkan mengikuti tanggal konfirmasi.
+              </span>
+              <div className="flex items-center gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
+                  Dana Valid Masuk (sumbu kiri)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-0.5 w-3.5 bg-sky-600 dark:bg-sky-400" />
+                  Akumulasi Dana Valid (sumbu kanan)
+                </span>
+              </div>
+            </div>
+
+            <div className="w-full overflow-x-auto clean-scroll">
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                className="w-full min-w-[540px] h-auto select-none"
+                role="img"
+                aria-label={`Grafik dana masuk valid ${danaGranularityLabel.toLowerCase()}`}
+              >
+                {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
+                  const y = padT + plotH - tick * plotH;
+                  const leftVal = Math.round(maxDanaPeriodRp * tick);
+                  const rightVal = Math.round(minDanaCum + (maxDanaCum - minDanaCum) * tick);
+                  return (
+                    <g key={tick}>
+                      <line
+                        x1={padL}
+                        y1={y}
+                        x2={svgW - padR}
+                        y2={y}
+                        stroke="currentColor"
+                        className="text-slate-200 dark:text-slate-700/70"
+                        strokeDasharray={tick === 0 ? undefined : '3 3'}
+                      />
+                      <text
+                        x={padL - 8}
+                        y={y + 3}
+                        textAnchor="end"
+                        className="fill-slate-400 dark:fill-slate-500 text-[10px] font-medium"
+                      >
+                        {formatCompactRp(leftVal)}
+                      </text>
+                      <text
+                        x={svgW - padR + 8}
+                        y={y + 3}
+                        textAnchor="start"
+                        className="fill-sky-600/80 dark:fill-sky-400/80 text-[10px] font-medium"
+                      >
+                        {formatCompactRp(rightVal)}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {danaMasukSeries.map((p, i) => {
+                  const gx = padL + i * danaGroupW;
+                  const barW = Math.max(6, Math.min(28, danaGroupW * 0.56));
+                  const barX = gx + (danaGroupW - barW) / 2;
+                  const hBar = (p.danaValidRp / maxDanaPeriodRp) * plotH;
+                  const isActive = activeDanaPoint?.key === p.key;
+                  const showTickLabel =
+                    i === 0 || i === danaMasukSeries.length - 1 || i % danaLabelStep === 0;
+
+                  return (
+                    <g
+                      key={p.key}
+                      onMouseEnter={() => setHoveredDanaKey(p.key)}
+                      onMouseLeave={() => setHoveredDanaKey(null)}
+                      onClick={() => {
+                        setHoveredDanaKey(p.key);
+                        if (p.ym) onSelectMonth(p.ym);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      {isActive && (
+                        <rect
+                          x={gx + 1}
+                          y={padT - 4}
+                          width={Math.max(4, danaGroupW - 2)}
+                          height={plotH + 8}
+                          rx={6}
+                          className="fill-emerald-500/10 stroke-emerald-500/35"
+                        />
+                      )}
+                      <rect
+                        x={barX}
+                        y={padT + plotH - hBar}
+                        width={barW}
+                        height={Math.max(p.danaValidRp > 0 ? 3 : 0, hBar)}
+                        rx={3}
+                        className={
+                          isActive
+                            ? 'fill-emerald-600 dark:fill-emerald-400'
+                            : 'fill-emerald-500/80 dark:fill-emerald-400/75'
+                        }
+                      />
+                      {p.danaValidRp > 0 && (danaMasukSeries.length <= 16 || isActive) && (
+                        <text
+                          x={gx + danaGroupW / 2}
+                          y={Math.max(padT + 9, padT + plotH - hBar - 4)}
+                          textAnchor="middle"
+                          className="fill-emerald-800 dark:fill-emerald-200 text-[10px] font-bold"
+                        >
+                          {formatCompactRp(p.danaValidRp)}
+                        </text>
+                      )}
+                      {showTickLabel && (
+                        <text
+                          x={gx + danaGroupW / 2}
+                          y={svgH - 10}
+                          textAnchor="middle"
+                          className={`text-[10px] font-semibold ${
+                            isActive
+                              ? 'fill-emerald-700 dark:fill-emerald-300'
+                              : 'fill-slate-500 dark:fill-slate-400'
+                          }`}
+                        >
+                          {p.shortLabel}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {danaMasukSeries.length > 1 && (
+                  <polyline
+                    fill="none"
+                    strokeWidth={2.2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={danaLinePoints}
+                    className="stroke-sky-600 dark:stroke-sky-400 pointer-events-none"
+                  />
+                )}
+                {danaMasukSeries.map((p, i) => {
+                  const cx = padL + danaGroupW * i + danaGroupW / 2;
+                  const ratio =
+                    (p.kumulatifValidRp - minDanaCum) / Math.max(1, maxDanaCum - minDanaCum);
+                  const cy = padT + plotH - ratio * plotH;
+                  const isActive = activeDanaPoint?.key === p.key;
+                  if (danaMasukSeries.length > 20 && !isActive && i % 2 !== 0) return null;
+                  return (
+                    <circle
+                      key={`${p.key}-dot`}
+                      cx={cx}
+                      cy={cy}
+                      r={isActive ? 4 : 2.8}
+                      className="fill-sky-600 dark:fill-sky-400 stroke-white dark:stroke-slate-900 pointer-events-none"
+                      strokeWidth={1.5}
+                    />
+                  );
+                })}
+              </svg>
+            </div>
+          </div>
+
+          {/* Tabel Dana Masuk Valid */}
+          <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Tabel Rekap Dana Masuk Valid — {danaGranularityLabel}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {danaMasukSeries.length} periode · {activeDanaRangeLabel} · Acuan tanggal konfirmasi
+                </p>
+              </div>
+              <DashboardReportActions
+                variant="compact"
+                buildReport={() => buildDanaMasukReport(true)}
+                onSendAdminGroupReport={onSendAdminGroupReport}
+                onNotify={onNotify}
+              />
+            </div>
+
+            <div className="overflow-x-auto clean-scroll rounded-2xl border border-slate-200/80 dark:border-slate-700/80">
+              <table className="w-full min-w-[740px] text-left border-collapse">
+                <thead>
+                  <tr className="bg-emerald-800 dark:bg-emerald-950 text-white dark:text-emerald-100 text-[11px] font-semibold">
+                    <th className="py-2.5 pl-4 pr-3 w-12 text-center">No</th>
+                    <th className="py-2.5 px-4">
+                      <button
+                        type="button"
+                        onClick={() => handleDanaSort('key')}
+                        className="inline-flex items-center gap-1 hover:text-emerald-200 cursor-pointer"
+                      >
+                        <span>
+                          {danaGranularity === 'harian'
+                            ? 'Tanggal Konfirmasi'
+                            : danaGranularity === 'pekanan'
+                            ? 'Rentang Pekan'
+                            : 'Bulan'}
+                        </span>
+                        {renderSortIcon(danaSortField === 'key', danaSortDir)}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDanaSort('txCount')}
+                        className="inline-flex items-center justify-end gap-1 hover:text-emerald-200 cursor-pointer ml-auto"
+                      >
+                        <span>Transaksi Valid</span>
+                        {renderSortIcon(danaSortField === 'txCount', danaSortDir)}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDanaSort('danaTetapValidRp')}
+                        className="inline-flex items-center justify-end gap-1 hover:text-emerald-200 cursor-pointer ml-auto"
+                      >
+                        <span>Donasi Tetap</span>
+                        {renderSortIcon(danaSortField === 'danaTetapValidRp', danaSortDir)}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDanaSort('danaTambahanValidRp')}
+                        className="inline-flex items-center justify-end gap-1 hover:text-emerald-200 cursor-pointer ml-auto"
+                      >
+                        <span>Umum &amp; Insidentil</span>
+                        {renderSortIcon(danaSortField === 'danaTambahanValidRp', danaSortDir)}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDanaSort('danaValidRp')}
+                        className="inline-flex items-center justify-end gap-1 hover:text-emerald-200 cursor-pointer ml-auto"
+                      >
+                        <span>Dana Masuk Valid</span>
+                        {renderSortIcon(danaSortField === 'danaValidRp', danaSortDir)}
+                      </button>
+                    </th>
+                    <th className="py-2.5 pl-4 pr-5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDanaSort('kumulatifValidRp')}
+                        className="inline-flex items-center justify-end gap-1 hover:text-emerald-200 cursor-pointer ml-auto"
+                      >
+                        <span>Akumulasi Valid</span>
+                        {renderSortIcon(danaSortField === 'kumulatifValidRp', danaSortDir)}
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700/70 text-xs sm:text-sm">
+                  {paginatedDanaRows.items.map((row, idx) => (
+                    <tr
+                      key={row.key}
+                      onMouseEnter={() => setHoveredDanaKey(row.key)}
+                      onMouseLeave={() => setHoveredDanaKey(null)}
+                      className="odd:bg-white/95 even:bg-slate-50/60 dark:odd:bg-slate-900/75 dark:even:bg-slate-800/55 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/35 transition-colors"
+                    >
+                      <td className="py-2.5 pl-4 pr-3 text-center text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {paginatedDanaRows.startIndex + idx + 1}
+                      </td>
+                      <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {row.fullLabel}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">
+                        <span
+                          className={
+                            row.txCount > 0
+                              ? 'font-semibold text-slate-800 dark:text-slate-200'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }
+                        >
+                          {row.txCount} trx
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap text-teal-800 dark:text-teal-300">
+                        {formatRupiah(row.danaTetapValidRp)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap text-sky-700 dark:text-sky-300">
+                        {formatRupiah(row.danaTambahanValidRp)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">
+                        <span
+                          className={
+                            row.danaValidRp > 0
+                              ? 'font-bold text-emerald-700 dark:text-emerald-300'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }
+                        >
+                          {formatRupiah(row.danaValidRp)}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pl-4 pr-5 text-right font-semibold text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">
+                        {formatRupiah(row.kumulatifValidRp)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-emerald-50/90 dark:bg-emerald-950/60 border-t border-emerald-200 dark:border-emerald-800 text-xs font-bold">
+                    <td colSpan={2} className="py-3 pl-4 pr-4 text-emerald-950 dark:text-emerald-100">
+                      Total Dana Masuk Valid (Rentang Ini)
+                    </td>
+                    <td className="py-3 px-4 text-right text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">
+                      {danaSummary.totalTxCount} trx
+                    </td>
+                    <td className="py-3 px-4 text-right text-teal-800 dark:text-teal-300 tabular-nums whitespace-nowrap">
+                      {formatRupiah(danaSummary.totalTetapValidRp)}
+                    </td>
+                    <td className="py-3 px-4 text-right text-sky-700 dark:text-sky-300 tabular-nums whitespace-nowrap">
+                      {formatRupiah(danaSummary.totalTambahanValidRp)}
+                    </td>
+                    <td className="py-3 px-4 text-right text-emerald-800 dark:text-emerald-300 tabular-nums whitespace-nowrap">
+                      {formatRupiah(danaSummary.totalValidRp)}
+                    </td>
+                    <td className="py-3 pl-4 pr-5 text-right text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+                      {formatRupiah(danaMasukSeries[danaMasukSeries.length - 1]?.kumulatifValidRp || 0)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {sortedDanaRows.length > 0 && (
+              <div className="mt-2">
+                <PaginationBar
+                  totalItems={sortedDanaRows.length}
+                  currentPage={paginatedDanaRows.safePage}
+                  pageSize={danaPageSize}
+                  onPageChange={setDanaPage}
+                  onPageSizeChange={(next) => {
+                    setDanaPageSize(next);
+                    setDanaPage(1);
+                  }}
+                  itemLabel={
+                    danaGranularity === 'harian'
+                      ? 'hari'
+                      : danaGranularity === 'pekanan'
                       ? 'pekan'
                       : 'bulan'
                   }

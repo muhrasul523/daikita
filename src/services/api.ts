@@ -7,6 +7,7 @@ import {
   DEFAULT_LOGO_URL,
   DEFAULT_PANITIA,
   DEFAULT_WA_FOLLOWUP_TEMPLATES,
+  DEFAULT_WA_INVITE_TEMPLATES,
   DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE,
   DEFAULT_WA_REMINDER_TEMPLATES,
   DEFAULT_WA_TEMPLATES,
@@ -21,6 +22,7 @@ import {
   AppDataState,
   Donatur,
   DonorLookupResult,
+  JapriStatEntry,
   LembagaConfig,
   MinatGrupWa,
   NotifDeliveryResult,
@@ -44,6 +46,8 @@ import {
   TestNotificationPayload,
   TransaksiDonasi,
   UpdateDonaturMandiriPayload,
+  UploadFlyerPayload,
+  UploadFlyerResult,
 } from '../types';
 import {
   extractIsoDateFromDateStr,
@@ -346,6 +350,10 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
           Array.isArray(rawCfg.waReminderTemplates) && rawCfg.waReminderTemplates.length > 0
             ? rawCfg.waReminderTemplates
             : DEFAULT_WA_REMINDER_TEMPLATES,
+        waInviteTemplates:
+          Array.isArray(rawCfg.waInviteTemplates) && rawCfg.waInviteTemplates.length > 0
+            ? rawCfg.waInviteTemplates
+            : DEFAULT_WA_INVITE_TEMPLATES,
         showWaGroupPublic:
           typeof rawCfg.showWaGroupPublic === 'boolean'
             ? rawCfg.showWaGroupPublic
@@ -395,6 +403,18 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
         .filter((a) => a.noWa !== '')
     : [];
 
+  const japriStats: Record<string, JapriStatEntry> = {};
+  if (raw?.japriStats && typeof raw.japriStats === 'object') {
+    Object.entries(raw.japriStats).forEach(([k, val]) => {
+      if (!k || !val) return;
+      japriStats[k] = {
+        sentCount: Number(val.sentCount) || 0,
+        pendingCount: Number(val.pendingCount) || 0,
+        lastSentAt: String(val.lastSentAt || '').trim() || undefined,
+      };
+    });
+  }
+
   return {
     config,
     donatur,
@@ -402,6 +422,7 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
     panitia,
     antreanPesan,
     adminAkses,
+    japriStats,
   };
 }
 
@@ -1424,7 +1445,14 @@ export async function sendBroadcastSingle(
   gasUrl: string,
   payload: SendBroadcastSinglePayload,
   adminToken?: string
-): Promise<ApiResult<{ ok: boolean; detail: string; emailDetail?: string }>> {
+): Promise<
+  ApiResult<{
+    ok: boolean;
+    detail: string;
+    emailDetail?: string;
+    antreanItem?: ScheduledMessageItem;
+  }>
+> {
   const url = gasUrl.trim();
   if (!url) {
     return {
@@ -1433,7 +1461,12 @@ export async function sendBroadcastSingle(
     };
   }
   try {
-    return await callGasPost<{ ok: boolean; detail: string; emailDetail?: string }>(url, {
+    return await callGasPost<{
+      ok: boolean;
+      detail: string;
+      emailDetail?: string;
+      antreanItem?: ScheduledMessageItem;
+    }>(url, {
       action: 'sendBroadcastSingle',
       adminToken: adminToken || '',
       ...payload,
@@ -1444,6 +1477,84 @@ export async function sendBroadcastSingle(
       message: err instanceof Error ? err.message : 'Gagal mengirim pesan broadcast.',
     };
   }
+}
+
+export async function uploadBroadcastFlyer(
+  gasUrl: string,
+  payload: UploadFlyerPayload,
+  adminToken?: string
+): Promise<ApiResult<UploadFlyerResult>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'error',
+      message:
+        'Upload flyer ke Google Drive memerlukan koneksi server aktif agar gambar dapat dikirim via WhatsApp.',
+    };
+  }
+  try {
+    return await callGasPost<UploadFlyerResult>(url, {
+      action: 'uploadBroadcastFlyer',
+      adminToken: adminToken || '',
+      ...payload,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal mengunggah gambar flyer broadcast.',
+    };
+  }
+}
+
+export async function saveInviteTemplates(
+  gasUrl: string,
+  waInviteTemplates: string[],
+  adminToken?: string
+): Promise<ApiResult<{ config: LembagaConfig }>> {
+  const clean = waInviteTemplates.map((t) => String(t || '').trim()).filter(Boolean);
+  if (clean.length === 0) {
+    return {
+      status: 'error',
+      message: 'Minimal harus ada 1 variasi template ajakan donatur baru.',
+    };
+  }
+
+  const url = gasUrl.trim();
+  if (url) {
+    try {
+      const res = await callGasPost<{ config: LembagaConfig }>(url, {
+        action: 'saveInviteTemplates',
+        adminToken: adminToken || '',
+        waInviteTemplates: clean,
+      });
+      if (res.status === 'success' && res.data?.config) {
+        const norm = normalizeLoadedState({ config: res.data.config });
+        return {
+          ...res,
+          data: { config: norm.config },
+        };
+      }
+      return res;
+    } catch (err) {
+      return {
+        status: 'error',
+        message:
+          err instanceof Error ? err.message : 'Gagal menyimpan template ajakan donatur baru.',
+      };
+    }
+  }
+
+  const state = getLocalState();
+  state.config = {
+    ...state.config,
+    waInviteTemplates: clean,
+  };
+  saveLocalState(state);
+  return {
+    status: 'success',
+    message: `${clean.length} variasi template ajakan donatur baru disimpan (Mode Lokal).`,
+    data: { config: state.config },
+  };
 }
 
 export async function sendAdminGroupReport(
@@ -1618,6 +1729,9 @@ export async function savePengaturan(
   const cleanWaTemplates = payload.waTemplates.map((t) => t.trim()).filter(Boolean);
   const cleanFollowupTemplates = payload.waFollowupTemplates.map((t) => t.trim()).filter(Boolean);
   const cleanReminderTemplates = payload.waReminderTemplates.map((t) => t.trim()).filter(Boolean);
+  const cleanInviteTemplates = (payload.waInviteTemplates || [])
+    .map((t) => t.trim())
+    .filter(Boolean);
 
   const emailDaftar =
     payload.emailTemplateDaftar?.subject.trim() && payload.emailTemplateDaftar?.body.trim()
@@ -1667,6 +1781,12 @@ export async function savePengaturan(
       cleanReminderTemplates.length > 0
         ? cleanReminderTemplates
         : DEFAULT_WA_REMINDER_TEMPLATES,
+    waInviteTemplates:
+      cleanInviteTemplates.length > 0
+        ? cleanInviteTemplates
+        : state.config.waInviteTemplates?.length
+        ? state.config.waInviteTemplates
+        : DEFAULT_WA_INVITE_TEMPLATES,
     showWaGroupPublic: payload.showWaGroupPublic,
     waGroupName: sanitizeLegacyBrandText(payload.waGroupName.trim()) || DEFAULT_CONFIG.waGroupName,
     waGroupLink: payload.waGroupLink.trim(),

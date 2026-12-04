@@ -1,0 +1,208 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 05: KONSEP ROLE AKSES, DAFTAR LENGKAP PENGATURAN, & STRUKTUR DATABASE
+================================================================================
+
+File ini merinci sistem pembagian hak akses (RBAC), seluruh menu pengaturan
+aplikasi, struktur lengkap 7 sheet Google Sheets, dan standar teknis backend
+Google Apps Script agar mudah direplikasi pada aplikasi baru.
+
+================================================================================
+A. SISTEM LOGIN & PEMBAGIAN ROLE (RBAC: PUBLIK vs ADMIN vs SUPER ADMIN)
+================================================================================
+1. HALAMAN LOGIN PANEL ADMIN (AdminLogin.tsx)
+   - Judul sederhana & ramah: "Masuk Admin" (tidak menulis "Super Admin" secara
+     eksplisit di judul agar tidak memancing akses tidak sah).
+   - Aturan Validasi Input Login yang Cerdas:
+     * **Untuk Admin biasa**: wajib memasukkan Nomor WhatsApp yang terdaftar
+       dan berstatus `Aktif` pada Sheet `Akses_Admin`.
+     * **Kondisi khusus untuk Super Admin**: jika input cocok dengan **Kode
+       Akses Super Admin** (yang diset di Script Properties / konstanta server,
+       bisa fleksibel meski 1 huruf/1 angka atau passphrase pendek — TIDAK
+       dibatasi format nomor WA!), maka sistem langsung meloloskan login
+       sebagai `Super Admin`. Super Admin juga tetap bisa login menggunakan
+       Nomor WA Super Admin yang terdaftar di Sheet `Akses_Admin`.
+   - Sesi Login:
+     * Server menghasilkan token acak berjangka waktu 6 jam
+       (`ADMIN_SESSION_TTL_SEC = 21600`) disimpan di `CacheService`.
+     * Frontend menyimpan sesi di storage browser dan memverifikasi ulang saat
+       reload (`verifyAdminSession`).
+
+2. MATRIKS HAK AKSES PER ROLE
+   - **Publik**:
+     * Akses halaman Daftar (`/#/`) dan Konfirmasi Pembayaran (`/#/bayar`).
+     * Hanya melihat informasi publik (nama lembaga, logo, rekening/QRIS jika
+       aktif, link grup WA jika aktif, call center).
+   - **Admin (Operasional)**:
+     * Akses 7 tab kerja: Donatur, Konfirmasi, Verifikasi, Mutasi, Dashboard
+       (termasuk Pusat Kirim & Jadwal Rekap), Grup WA, dan Broadcast.
+     * Boleh mengubah preferensi tampilan lokal (Tema Terang/Gelap & Lebar
+       Layar).
+     * TIDAK melihat & TIDAK bisa mengakses seluruh pengaturan terkait backend,
+       Google Apps Script (GAS), GitHub, API Key, maupun manajemen Akses Admin.
+   - **Super Admin (Pemilik Sistem)**:
+     * Memiliki seluruh akses Admin DITAMBAH:
+       1) Tab **Akses Admin** (`TabAdminAkses.tsx`): tambah, edit, aktifkan/
+          nonaktifkan, dan hapus daftar nomor WA Admin / Super Admin di Sheet
+          `Akses_Admin`.
+       2) Tombol & Modal **Pengaturan** (`ConnectionModal.tsx`): akses penuh ke
+          seluruh konfigurasi lembaga, rekening/QRIS, API WhatsApp, Email, Grup
+          WA, Call Center, template pesan, uji kirim, koneksi GAS, dan salin
+          kode `Code.gs`.
+
+================================================================================
+B. DAFTAR LENGKAP SELURUH PENGATURAN APLIKASI (ConnectionModal + Sheet Pengaturan)
+================================================================================
+Seluruh pengaturan disimpan sebagai pasangan `Kunci` | `Nilai` di Sheet
+`Pengaturan` sehingga bisa diubah kapan saja tanpa perlu edit kode!
+
+1. IDENTITAS LEMBAGA & TAMPILAN
+   - `namaLembaga`         : Nama resmi aplikasi/lembaga
+   - `tagline`             : Slogan singkat di bawah nama aplikasi
+   - `logoUrl`             : URL logo (bisa upload langsung dari komputer ->
+                             kompres otomatis -> simpan ke Google Drive)
+   - `defaultNominal`      : Nominal komitmen bawaan pada form daftar
+   - `defaultTglPengingat` : Tanggal pengingat bawaan (1-31)
+
+2. REKENING BANK & QRIS (DENGAN SAKELAR TAMPIL/SEMBUNYI)
+   - `showRekening`        : Sakelar boolean tampilkan/sembunyikan info
+                             rekening di halaman publik
+   - `infoRekening`        : Array JSON multi-rekening:
+                             `[{ bank, nomor, atasNama }]` (bisa tambah/hapus
+                             lebih dari 1 bank)
+   - `showQris`            : Sakelar boolean tampilkan/sembunyikan gambar QRIS
+   - `qrisUrl`             : URL gambar QRIS (bisa upload langsung ke Drive)
+   - `qrisMerchantName`    : Nama merchant yang ditampilkan di bawah QRIS
+   - `catatanPembayaran`   : Catatan singkat cara penyaluran/pembayaran
+
+3. API WHATSAPP & SAKELAR NOTIFIKASI (GAMPANG GANTI NOMOR WA)
+   - `enableWaNotif`       : Sakelar aktif/nonaktif notifikasi WA ke pendaftar
+                             & donatur
+   - `waEndpointUrl`       : Endpoint URL API WA Gateway (mis. ReChat API)
+   - `waApiKey`            : API Key / Token nomor WA (cukup ganti di sini
+                             jika ingin berganti nomor WA pengirim, tanpa
+                             perlu menyentuh kode!)
+   - `enableEmailNotif`    : Sakelar aktif/nonaktif notifikasi Email donatur
+   - `emailSenderAlias`    : Alamat email alias pengirim (GmailApp)
+   - `emailSenderName`     : Nama tampilan pengirim email
+
+4. GRUP WA DONATUR (PUBLIK) & CALL CENTER ADMIN
+   - `showWaGroupPublic`   : Sakelar aktif/nonaktif tampilkan fitur Grup WA
+                             Donatur di halaman publik (daftar & konfirmasi)
+   - `waGroupName`         : Nama Grup WhatsApp Donatur
+   - `waGroupLink`         : Tautan undangan Grup WA Donatur (chat.whatsapp.com)
+   - `waGroupId`           : ID Grup WA Donatur (`...@g.us`) untuk fitur
+                             deteksi otomatis anggota grup
+   - `callCenterWa`        : Nomor WA Call Center Admin (ditampilkan di halaman
+                             pendaftaran & konfirmasi pembayaran)
+   - `callCenterLabel`     : Label tombol Call Center (mis. "Call Center Admin")
+   - `waManualConfirmTemplate`: Template pesan WA siap kirim ketika donatur
+                             memilih konfirmasi manual ke Call Center Admin
+
+5. GRUP WA KHUSUS ADMIN (NOTIFIKASI REAL-TIME PENDAFTAR & PEMBAYARAN)
+   - `enableAdminWaGroupNotif` : Sakelar aktif/nonaktif notifikasi otomatis ke
+                                 Grup WA Admin
+   - `adminWaGroupName`        : Nama Grup WA Admin
+   - `adminWaGroupLink`        : Link Grup WA Admin (opsional, untuk akses cepat)
+   - `adminWaGroupId`          : ID Grup WA Admin (`120363xxxx@g.us`) — tujuan
+                                 otomatis setiap ada pendaftar baru, konfirmasi
+                                 pembayaran baru, dan tujuan bawaan rekap
+                                 Dashboard
+
+6. TEMPLATE PESAN WHATSAPP & EMAIL (MENDUKUNG VARIABEL {} & ROTASI)
+   - `waTemplates`         : Array variasi Pesan 1 (Notifikasi Awal Pendaftaran)
+   - `waFollowupTemplates` : Array variasi Pesan 2 (Arahan Save Nomor + Link
+                             Grup WA)
+   - `waFollowupDelaySec`  : Jeda pengiriman Pesan 2 dalam detik (default 60d)
+   - `waReminderTemplates` : Array variasi Pesan Pengingat / Reminder Bulanan
+   - `waInviteTemplates`   : Array variasi Pesan Ajakan Donatur Baru (bisa
+                             ditambah hingga 20 variasi di Tab Broadcast)
+   - `emailTemplateDaftar` : `{ subject, body }` Email Pendaftaran Awal
+   - `emailTemplateReminder`: `{ subject, body }` Email Pengingat Bulanan
+   - Variabel standar yang didukung:
+     `{sapaan}`, `{nama}`, `{jenis_kelamin}`, `{id_donatur}`, `{domisili}`,
+     `{nominal}`, `{tgl_pengingat}`, `{rekening}`, `{lembaga}`,
+     `{link_konfirmasi}`, `{link_daftar}`, `{bulan}`, `{nama_grup}`,
+     `{link_grup}`, `{link_grup_section}`, `{qris_note}`
+
+7. PENGATURAN REKAP DASHBOARD & JADWAL OTOMATIS (TERSIMPAN DI SHEET PENGATURAN)
+   - `reportTemplates`     : JSON 5 template rekap inti (`ringkasan_utama`,
+                             `dana_masuk`, `pertambahan_donatur`,
+                             `komitmen_nominal`, `sebaran_wilayah`)
+   - `reportTargets`       : Array JSON daftar tujuan rekap tersimpan
+                             `[{ id, label, destination, kind }]`
+   - `autoReportConfig`    : JSON konfigurasi rekap otomatis (`enabled`, `hour`,
+                             `minute`, `days`, `reportType`, `sendMode`,
+                             `targetDestination`, `targetLabel`, `lastRunDate`,
+                             `lastRunAt`, `lastRunStatus`)
+
+8. KONEKSI BACKEND & UJI KIRIM (KHUSUS SUPER ADMIN)
+   - Input URL Web App Google Apps Script + tombol Uji Koneksi (`ping`).
+   - Fitur **Uji Kirim Notifikasi** langsung dari Pengaturan:
+     * Tes WA Daftar (Pesan 1), Tes WA Follow-up (Pesan 2), Tes WA Reminder,
+       Tes Email, dan Tes Kirim ke Grup WA Admin.
+   - Panel salin cepat / unduh kode `backend/Code.gs` langsung dari aplikasi.
+
+================================================================================
+C. STRUKTUR LENGKAP 7 SHEET GOOGLE SHEETS (DATABASE SERVERLESS)
+================================================================================
+Fungsi `setupDatabase()` di `backend/Code.gs` aman dijalankan berulang kali
+(otomatis membuat sheet yang belum ada, melengkapi header yang kurang, memformat
+kolom nomor telepon sebagai teks, dan memasang trigger 5 menit).
+
+1. Master_Donatur (Basis Data Utama)
+   Kolom: ID_Donatur | Tanggal_Daftar | Nama_Lengkap | Jenis_Kelamin | No_WA |
+          Kab_ID | Domisili | Provinsi | Pulau | Nominal_Komitmen |
+          Tgl_Jatuh_Tempo | Metode_Daftar | Kode_Perantara | Nama_Perantara |
+          Status_Aktif | Email | Minat_Grup_WA | Status_Grup_WA
+
+2. Transaksi_Donasi (Seluruh Konfirmasi & Verifikasi Pembayaran)
+   Kolom: ID_Transaksi | Waktu_Input | Tanggal_Transfer | Jenis_Donatur |
+          ID_Donatur | Nama_Donatur | No_WA | Bulan_Tagihan |
+          Nominal_Komitmen | Donasi_Lainnya | Nominal_Transfer | Bank_Tujuan |
+          Link_Bukti_Drive | Status_Verifikasi | Diinput_Oleh |
+          Status_Penyaluran | Keterangan
+
+3. Donasi_Lainnya (Rekap Khusus Kelebihan Komitmen & Donatur Insidentil)
+   Kolom: ID_Transaksi | Tanggal_Transfer | Bulan_Tagihan | Jenis_Sumber |
+          ID_Donatur | Nama_Donatur | No_WA | Nominal_Komitmen |
+          Nominal_Donasi_Lainnya | Total_Transfer | Status_Verifikasi |
+          Keterangan | Link_Bukti_Drive
+
+4. Akses_Admin (Daftar Akun Admin & Super Admin)
+   Kolom: No_WA | Nama | Role | Status | Catatan
+   (Catatan: Sheet lama `Data_Panitia` sudah dihapus dan dimigrasikan ke sini.)
+
+5. Pengaturan (Konfigurasi Key-Value Aplikasi)
+   Kolom: Kunci | Nilai
+
+6. Antrean_Pesan (Jadwal Broadcast, Follow-up 1 Menit, & Rekap Terjadwal)
+   Kolom: ID_Antrean | Waktu_Buat | Jadwal_Kirim | Jenis_Pesan | ID_Donatur |
+          Nama_Donatur | No_WA | Isi_Pesan | Media_Url | Status |
+          Keterangan_Hasil | Waktu_Terkirim
+
+7. Arsip_Laporan_Dashboard (Riwayat Seluruh Laporan Rekap yang Pernah Dikirim)
+   Kolom: ID_Laporan | Waktu_Kirim | Judul_Laporan | Jenis_Kirim |
+          Filter_Konteks | Isi_Laporan | Dikirim_Oleh | Status_Kirim |
+          Keterangan_Hasil
+
+================================================================================
+D. ATURAN TEKNIS WAJIB BACKEND GOOGLE APPS SCRIPT (Code.gs)
+================================================================================
+1. Pemetaan Kolom Dinamis Berdasarkan Nama Header:
+   - Jangan pernah membaca/menulis berdasarkan indeks angka statis (mis.
+     `row[4]`) karena jika urutan kolom di Sheet digeser, data bisa rusak.
+   - Selalu gunakan helper `readSheetAsObjects_()` & `appendRowByHeaderMap_()`
+     yang memetakan nilai berdasarkan nama header kolom!
+2. Pencegahan Bentrok Tulis (`LockService.getScriptLock()`):
+   - Wajib digunakan pada setiap aksi POST yang menulis ke Sheet.
+3. Jaga Format Data Teks (Nomor WA, Rekening, ID):
+   - Set format kolom `@` (Plain Text) atau awalan teks agar nomor `62812...`
+     tidak berubah menjadi `6,2812E+12` di Google Sheets.
+4. Trigger Otomatis Tunggal 5 Menit (`processScheduledMessagesRecurring`):
+   - Satu trigger rutin menangani 3 tugas sekaligus secara hemat kuota:
+     a) Mengirim pesan jatuh tempo di Sheet `Antrean_Pesan`
+     b) Menjalankan jadwal rekap otomatis harian (`checkAndRunAutoReport_`)
+     c) Membersihkan file gambar grafik sementara yang sudah kedaluwarsa di
+        Google Drive agar Drive tidak penuh.
+================================================================================

@@ -1,0 +1,170 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 03: KONSEP PUSAT BROADCAST WHATSAPP, SELEKSI, & JADWAL ANTREAN
+================================================================================
+
+Cocok ditiru untuk aplikasi apapun yang membutuhkan fitur kirim pesan WA
+massal/personal yang aman (anti-spam), mendukung target terdaftar maupun nomor
+baru dari Excel, mencegah dobel japri, memiliki jeda fleksibel, serta
+konfirmasi jadwal sebelum kirim.
+
+================================================================================
+A. PEMILIHAN PENERIMA DUAL-SUMBER (TERDAFTAR + NOMOR BARU/MANUAL)
+================================================================================
+Panel kiri dibagi menjadi 2 tab sumber penerima yang bisa digabungkan dalam
+1 kali pengiriman (dengan deduplikasi nomor WA otomatis):
+
+1. TAB "DONATUR / DATA TERDAFTAR"
+   Filter super lengkap & responsif (menggunakan useDeferredValue):
+   - Pencarian teks: nama, nomor WA, ID, atau domisili.
+   - Status Bayar Bulan Terpilih: Belum Bayar | Pending | Lunas | Semua.
+   - Status Keaktifan: Aktif | Non Aktif | Semua.
+   - Tanggal Pengingat (1-31 / Semua), Pulau, Provinsi (SearchableSelect).
+   - Gender: Semua | Laki-laki | Perempuan.
+   - Status Grup WA: Semua | Minat Belum Gabung | Sudah Bergabung.
+   - Status Riwayat Japri: Semua | Belum Dijapri | Sudah Dijapri.
+
+2. TAB "NOMOR BARU / MANUAL" (BELUM DISAVE / DI LUAR DATABASE)
+   Mendukung 3 metode input fleksibel:
+   a) Tambah 1 per 1:
+      - Input Nomor WA (otomatis membersihkan spasi, +, dan tanda strip ke
+        format bersih 628xxxx secara real-time saat diketik).
+      - Input Nama (opsional, otomatis menggantikan variabel `{nama}` di pesan).
+      - Jika user menempel teks banyak baris di kotak nomor, otomatis dialihkan
+        ke mode "Tempel Banyak".
+   b) Tempel Banyak (Bulk Paste):
+      - Terima salin-tempel dari WA, Excel, atau Sheets (format fleksibel:
+        `0812-3456-7890`, `+62 813..., Ahmad`, atau `Siti - 0852...`).
+      - Otomatis memisahkan nomor valid, mendeteksi duplikat, dan menyisakan
+        baris tidak valid di textarea agar mudah diperbaiki.
+   c) Import Massal File Excel (.xlsx):
+      - Menerima HANYA file Excel `.xlsx` (menolak Word, PDF, CSV).
+      - Format baku: Baris 1 = header; mulai Baris 2 Kolom A = Nomor WA,
+        Kolom B = Nama (opsional).
+      - Tersedia tombol **"Download Template Excel"** siap isi.
+      - Menampilkan laporan hasil import: jumlah ditambahkan, duplikat dilewati,
+        dan daftar baris tidak valid (beserta nomor barisnya).
+
+3. PENOMORAN, DETEKSI STATUS, & RIWAYAT JAPRI (ANTI DOBEL INGATKAN)
+   Pada SETIAP baris penerima (baik Terdaftar maupun Manual/Import Excel):
+   - Tampil nomor urut absolut (1, 2, 3, ..., 11, 12, ... mengikuti pagination).
+   - Jika nomor manual/Excel ternyata cocok dengan nomor di database Master:
+     otomatis tampil badge nama terdaftar + status bayarnya bulan ini (Lunas /
+     Pending / Belum Bayar). Jika belum terdaftar -> badge "Calon Donatur Baru".
+   - Tampil badge **Riwayat Japri**:
+     * `Belum dijapri (0x)`
+     * `Sudah dijapri Nx` (dengan tooltip tanggal terakhir dijapri)
+     * `Terjadwal (Nx)` (jika sedang mengantre di Antrean_Pesan)
+   - Dihitung dari gabungan seluruh histori di Sheet `Antrean_Pesan` (server
+     `japriStats` + antrean lokal) berdasarkan nomor WA maupun ID unik.
+
+4. KONSEP SELEKSI CERDAS BERBASIS PAGINATION + KESELURUHAN
+   Diterapkan identik pada Tab Terdaftar maupun Tab Manual:
+   - Kotak centang cepat di atas daftar baris ("Pilih yang tampil di halaman
+     ini (11-20)" dengan status indeterminate otomatis + counter "Halaman ini:
+     x/10 terpilih").
+   - Tombol **Pilih Tampil (N)** & **Lepas Tampil (x)**:
+     * Hanya mencentang/melepas data yang tampil pada halaman pagination aktif
+       (10, 20, 25, 50, 100, atau 500 sesuai pilihan dropdown).
+     * Bersifat AKUMULATIF lintas halaman: pilih 10 di halaman 1 -> pindah
+       halaman 2 -> klik Pilih Tampil (10) -> total menjadi 20 tercentang.
+     * Klik Lepas Tampil (10) di halaman 2 hanya melepas halaman 2 (halaman 1
+       tetap 10 tercentang).
+   - Tombol **Pilih Semua (Total)** & **Lepas Semua (x)**:
+     * Mencentang atau melepas SELURUH data sesuai filter aktif sekaligus
+       (ratusan hingga ribuan data).
+   - Tombol **Bersihkan (Total)**: muncul jika ada pilihan tersisa dari filter
+     sebelumnya.
+   - Optimasi performa: pengecekan status tercentang memakai `Set` (O(1)) agar
+     tetap ringan walau ribuan baris dicentang.
+
+================================================================================
+B. KONSEP PESAN, ROTASI TEMPLATE, LAMPIRAN FLYER/QRIS, & EMAIL
+================================================================================
+1. 6 JENIS PESAN SIAP PAKAI
+   - Pengingat Bulanan (Reminder)
+   - Notifikasi Awal (Pendaftaran)
+   - Arahan Save Nomor (Follow-up)
+   - Ajakan Donatur Baru -> memiliki editor khusus langsung di tab Broadcast
+     untuk menambah/mengedit/menghapus hingga **20 variasi template** dan
+     menyimpannya ke database agar isi pesan tiap penerima berbeda-beda.
+   - Undangan Grup WA
+   - Pesan Kustom (textarea bebas dengan dukungan seluruh variabel `{}`).
+
+2. ROTASI TEMPLATE ANTI-SPAM
+   - Opsi centang "Rotasi template otomatis bergantian": penerima #1 memakai
+     variasi #1, penerima #2 memakai variasi #2, dst. secara siklik agar pesan
+     tidak identik 100% (mengurangi risiko blokir WA).
+   - Bisa juga dimatikan untuk memilih 1 variasi tertentu (#1, #2, #3...).
+
+3. LAMPIRAN GAMBAR WHATSAPP (3 MODE)
+   - Tanpa Gambar (teks saja)
+   - Gambar QRIS (otomatis ambil dari Pengaturan)
+   - Upload Flyer (pilih gambar PNG/JPG/WebP -> kompres otomatis di browser ->
+     upload ke Google Drive -> tampil pratinjau + input keterangan opsional +
+     kirim bersamaan dengan teks broadcast).
+
+4. OPSI SEKALIGUS KIRIM EMAIL
+   - Khusus mode Kirim Sekarang (Live), tersedia centang untuk sekaligus
+     mengirim email ke penerima yang memiliki alamat email.
+
+5. PRATINJAU PESAN REAL-TIME + AKSI PER BARIS
+   - Setiap baris memiliki tombol: Pratinjau, Salin Teks, dan Buka `wa.me`.
+   - Kotak pratinjau menampilkan hasil render teks persis seperti yang akan
+     diterima penerima (variabel `{sapaan}`, `{nama}`, `{nominal}`, `{bulan}`,
+     `{rekening}`, `{link_daftar}`, `{link_konfirmasi}`, `{link_grup}`, dll).
+
+================================================================================
+C. PENGATURAN JEDA AMAN, KONFIRMASI SEBELUM KIRIM, & 3 CARA KIRIM
+================================================================================
+1. DAFTAR OPSI JEDA ANTAR PESAN (1 - 60 MENIT) + INPUT MANUAL
+   - Opsi preset cepat (dalam menit):
+     `1 mnt, 2 mnt, 3 mnt, 4 mnt, 5 mnt, 10 mnt, 15 mnt, 20 mnt, 30 mnt, 60 mnt`
+     (default aman: **1 menit**).
+   - Input manual tetap tersedia dengan pemilih satuan **Menit** atau **Detik**
+     (mendukung desimal menit, mis. 0.5 menit = 30 detik, hingga maksimal 24 jam).
+   - **Proteksi Konfirmasi Jeda Singkat**:
+     * Jika nilai manual yang dimasukkan kurang dari pilihan minimum
+       (**< 1 menit / < 60 detik**), sistem langsung menampilkan dialog
+       konfirmasi peringatan risiko pembatasan/blokir WhatsApp dengan pilihan
+       "Gunakan 1 Menit (Aman)" atau "Ya, Tetap Gunakan".
+     * Juga muncul badge peringatan di dekat input jeda.
+
+2. MODE WAKTU PENGIRIMAN
+   - **Kirim Sekarang (Live)**: dikirim berurutan dari browser dengan progress
+     bar, hitung mundur jeda (`MM:SS`), tombol **Hentikan Broadcast**, dan log
+     hasil kirim real-time (Berhasil / Gagal per penerima).
+   - **Terjadwal (Antrean Server)**: pilih Tanggal & Jam mulai -> setiap
+     penerima otomatis dijadwalkan bertahap sesuai kelipatan jeda ke Sheet
+     `Antrean_Pesan` dan dikirim otomatis oleh trigger server meski browser
+     ditutup.
+
+3. MODAL KONFIRMASI SEBELUM KIRIM / JADWALKAN (WAJIB)
+   Setiap kali tombol "Kirim Otomatis" atau "Jadwalkan" diklik, sistem TIDAK
+   langsung menembak pesan, melainkan memunculkan **Modal Konfirmasi Pengiriman
+   Broadcast** berisi:
+   - **Jumlah Penerima Pesan** (beserta pecahan: x terdaftar · y manual)
+   - **Jeda Antar Pesan** & **Estimasi Total Durasi** (dihitung dari
+     `(jumlah_penerima - 1) × jeda`)
+   - **Mulai Kirim**: Jam & Tanggal (update live tiap detik jika mode Sekarang)
+   - **Target Selesai**: Jam & Tanggal (termasuk lintas hari jika pengiriman
+     panjang)
+   - Detail Mode Pengiriman, Jenis Pesan, Lampiran Gambar, & Email.
+   - Jika jeda masih `< 1 menit`, muncul kotak peringatan khusus + checkbox
+     persetujuan wajib dicentang sebelum tombol konfirmasi aktif.
+   - Catatan pengingat agar tab browser tetap dibuka pada mode Live (atau saran
+     beralih ke mode Terjadwal jika durasi >= 15 menit).
+
+4. 3 OPSI AKSI UTAMA
+   - Opsi 1: Kirim Otomatis / Jadwalkan (via WA Gateway / Server)
+   - Opsi 2: Copy Teks Pesannya (untuk kirim manual)
+   - Opsi 3: Buka `wa.me` di Tab Baru (langsung membuka WhatsApp Web/App)
+
+5. TABEL ANTREAN & RIWAYAT PESAN TERJADWAL
+   - Menampilkan seluruh isi Sheet `Antrean_Pesan` dengan sorting kolom
+     (Jadwal Kirim, Penerima, Jenis, Status) dan PaginationBar.
+   - Status jelas: Menunggu, Terkirim, Gagal, Dibatalkan + keterangan hasil.
+   - Tombol **"Proses Jatuh Tempo Sekarang"** untuk memicu pengiriman antrean
+     jatuh tempo secara manual tanpa menunggu siklus trigger 5 menit.
+   - Tombol **"Batalkan"** per baris pada pesan yang masih berstatus Menunggu.
+================================================================================

@@ -1,0 +1,133 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 04: KONSEP KONTROLLING OPERASIONAL (MASTER DATA, KONFIRMASI ADMIN,
+         VERIFIKASI, MUTASI & PENYALURAN, GRUP WHATSAPP)
+================================================================================
+
+Cocok ditiru untuk seluruh tab operasional back-office admin dalam mengelola
+anggota/donatur, input transaksi internal, verifikasi bukti bayar, mutasi &
+penyaluran dana, serta sinkronisasi otomatis anggota Grup WhatsApp.
+
+================================================================================
+1. TAB DONATUR / MASTER DATA (TabDonatur.tsx)
+================================================================================
+Fungsi: Mengelola seluruh basis data anggota/donatur tetap yang terdaftar.
+
+- KARTU RINGKASAN ATAS (3 Metrik Cepat):
+  * Total Donatur Terdaftar (beserta rincian Aktif vs Non Aktif)
+  * Total Potensi Komitmen Bulanan (dari donatur aktif)
+  * Status Bayar Bulan Terpilih (Lunas / Pending / Belum Bayar)
+- FILTER, PENCARIAN, SORTING, & PAGINATION:
+  * Pemilih bulan evaluasi (untuk melihat siapa sudah Lunas / Pending / Belum
+    Bayar pada bulan tersebut).
+  * Pencarian instan (nama, nomor WA, ID, domisili, email) dengan
+    useDeferredValue agar mulus di ribuan data.
+  * Filter Status Aktif (Semua / Aktif / Non Aktif), Status Bayar, Tanggal
+    Pengingat, Gender, Pulau, Provinsi, dan Status Grup WA.
+  * Pengurutan (sorting) klik header kolom (asc/desc).
+  * PaginationBar (default 10 data, opsi 10 / 20 / 25 / 50 / 100 / 500 / Semua).
+- AKSI PER BARIS:
+  * Toggle cepat Status Aktif <-> Non Aktif (update ke Master_Donatur dengan
+    LockService).
+  * Tombol Lihat Riwayat Transaksi -> menggulir otomatis ke panel
+    `DonorHistorySection` di bagian bawah yang menampilkan seluruh histori
+    transfer & status bulanan donatur tersebut.
+  * Aksi cepat hubungi via WhatsApp (`wa.me`).
+
+================================================================================
+2. TAB KONFIRMASI / INPUT PEMBAYARAN OLEH ADMIN (TabKonfirmasi.tsx)
+================================================================================
+Fungsi: Memudahkan admin menginputkan transaksi secara manual (misal bukti
+dikirim donatur lewat japri WA atau transfer langsung donatur insidentil).
+
+- MENDUKUNG 2 JENIS SUMBER TRANSAKSI:
+  1) **Donatur Tetap (Rutin)**:
+     * Cari & pilih donatur lewat SearchableSelect (nama / WA / ID).
+     * Pilih 1 bulan atau multi-bulan sekaligus.
+     * Sistem otomatis memisahkan porsi Komitmen vs Donasi Umum (kelebihan di
+       atas nominal komitmen).
+  2) **Donatur Umum / Insidentil** (di luar daftar donatur tetap):
+     * Input nama, nomor WA (opsional/standar), tanggal transfer, nominal,
+       rekening tujuan, dan keterangan.
+     * Tercatat rapi di Transaksi_Donasi (Jenis_Donatur = 'Umum') dan juga
+       masuk ke rekap Donasi_Lainnya.
+- UPLOAD BUKTI TRANSFER OPSIONAL:
+  * Foto bukti otomatis dikompresi sebelum dikirim ke Google Drive.
+  * Otomatis mencatat kolom `Diinput_Oleh` = nama Admin yang login.
+
+================================================================================
+3. TAB VERIFIKASI BUKTI TRANSFER (TabVerifikasi.tsx)
+================================================================================
+Fungsi: Kontrol kualitas & audit transaksi sebelum masuk angka pemasukan valid.
+
+- FILTER & ANTREAN:
+  * Default fokus ke status `Pending`, namun bisa beralih ke `Valid`, `Ditolak`,
+    atau `Semua`.
+  * Filter berdasarkan bulan tagihan, jenis donatur, pencarian nama/WA/ID,
+    sorting kolom, dan PaginationBar.
+- PRATINJAU BUKTI TRANSFER & KEPUTUSAN:
+  * Menampilkan thumbnail / modal perbesar gambar bukti transfer dari Google
+    Drive (dengan fallback URL thumbnail Drive otomatis agar gambar selalu
+    tampil tanpa broken image).
+  * Menampilkan rincian lengkap: Tanggal Transfer, Waktu Konfirmasi, Periode
+    Bulan, Total Transfer, pecahan Komitmen + Kelebihan, Bank Tujuan, Penginput.
+  * Tombol aksi jelas dengan indikator loading bergerak:
+    - **Verifikasi Valid** -> mengubah `Status_Verifikasi` menjadi `Valid`
+      (otomatis masuk hitungan Dashboard Dana Masuk & status Lunas donatur,
+      serta menyinkronkan status di Sheet `Donasi_Lainnya`).
+    - **Tolak** -> mengubah menjadi `Ditolak` (dengan catatan/keterangan
+      alasan penolakan).
+
+================================================================================
+4. TAB MUTASI & PENYALURAN DONASI (TabMutasi.tsx)
+================================================================================
+Fungsi: Buku kas pemasukan terverifikasi dan kontrol penyaluran dana.
+
+- 4 KARTU RINGKASAN MUTASI:
+  * Total Dana Valid Masuk (sesuai filter periode/bulan)
+  * Porsi Komitmen Donatur Tetap
+  * Porsi Donasi Umum & Insidentil (Kelebihan + Donatur Insidentil)
+  * Status Penyaluran (Sudah Disalurkan vs Belum Disalurkan)
+- FITUR TABEL MUTASI:
+  * Filter periode bulan (atau semua bulan), jenis donatur, status penyaluran,
+    dan pencarian cepat.
+  * Sorting kolom & PaginationBar.
+  * Tombol kontrol **Status Penyaluran Donasi** per transaksi:
+    `Belum Disalurkan` <-> `Sudah Disalurkan` (tersimpan di kolom
+    `Status_Penyaluran` di Sheet `Transaksi_Donasi`).
+  * Akses langsung melihat bukti transfer Drive per transaksi.
+
+================================================================================
+5. TAB GRUP WHATSAPP & DETEKSI ANGGOTA OTOMATIS (TabGrupWa.tsx)
+================================================================================
+Fungsi: Memantau siapa saja donatur yang sudah atau belum bergabung ke Grup WA
+resmi tanpa harus menandai satu per satu secara manual.
+
+- DETEKSI OTOMATIS ANGGOTA GRUP WA (3 JALUR TERPADU):
+  1) **Sinkronisasi Otomatis via ReChat API**:
+     * Admin cukup klik 1 tombol **"Deteksi Otomatis Anggota Grup WA"**.
+     * Backend membaca daftar anggota grup berdasarkan `waGroupId` (`...@g.us`)
+       langsung dari WA Gateway, mencocokkan nomor WA terhadap seluruh baris
+       `Master_Donatur`, lalu otomatis memperbarui kolom `Status_Grup_WA`
+       menjadi `Sudah Bergabung` atau `Belum Bergabung` secara massal!
+     * Menampilkan ringkasan hasil sinkronisasi: total nomor terbaca, cocok
+       dengan donatur, baru ditandai bergabung, baru ditandai belum gabung.
+  2) **Webhook Real-time di Backend (`handleRechatWebhook_`)**:
+     * Jika WA Gateway mengirim event grup masuk ke URL Web App Apps Script,
+       backend otomatis menandai nomor pengirim/peserta grup yang cocok
+       sebagai `Sudah Bergabung`.
+  3) **Impor Daftar Nomor / Hasil Scrab (Cadangan)**:
+     * Jika API grup sedang terbatas, admin bisa menempel daftar nomor WA
+       anggota grup (hasil copy/scrab grup) -> sistem otomatis mengekstrak
+       semua nomor, menormalkan ke `628xxxx`, dan memperbarui status massal.
+- RINGKASAN & FILTER KEANGGOTAAN (5 KARTU METRIK):
+  * Total Donatur, Berminat Gabung, Sudah Bergabung, Minat Belum Gabung,
+    Tidak Berminat.
+- AKSI CEPAT:
+  * Filter "Minat Belum Gabung" untuk menindaklanjuti donatur yang ingin gabung
+    tetapi belum masuk grup.
+  * Tombol salin / buka `wa.me` undangan grup per donatur (memakai pesan
+    undangan otomatis lengkap dengan link grup WA).
+  * Tetap tersedia tombol koreksi status manual per baris maupun massal bila
+    dibutuhkan.
+================================================================================

@@ -1,0 +1,171 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 06: KONSEP TAMPILAN UI/UX, STANDAR DEPLOY GITHUB PAGES, & PROMPT SIAP COPAS
+================================================================================
+
+File ini berisi standar tampilan visual/UX, checklist wajib deploy GitHub Pages
+anti-halaman putih & preview WhatsApp besar, serta TEMPLATE PROMPT SIAP COPAS
+yang bisa langsung Anda gunakan untuk membuat aplikasi baru dengan rangka ini.
+
+================================================================================
+A. STANDAR TAMPILAN UI/UX & KOMPONEN INTI
+================================================================================
+1. ESTETIKA & TIPOGRAFI
+   - Gaya visual: modern, bersih, mobile-first (nyaman di layar HP maupun
+     laptop), kontras tinggi, permukaan lembut (`glass-surface` / rounded-3xl).
+   - Font utama: `Montserrat` (Google Fonts) dengan fallback sistem.
+   - Angka, nominal uang, persentase, jam, dan counter WAJIB memakai kelas
+     `tabular-nums` agar kolom angka sejajar rapi saat dipindai mata.
+   - Teks panjang dilindungi `safe-wrap` / `break-words` agar tidak bocor
+     keluar kartu di layar sempit.
+
+2. PREFERENSI TAMPILAN PER PENGGUNA (TERSIMPAN DI LOCALSTORAGE)
+   - **Tema Warna (3 Mode)**: Ikuti Sistem (`system`), Terang (`light`), dan
+     Gelap (`dark`).
+   - Script inisialisasi tema diletakkan langsung di `<head>` pada `index.html`
+     sebelum React render agar tidak terjadi kedipan putih (anti-FOUC).
+   - **Pengaturan Lebar Layar Kontainer**: slider / preset lebar halaman
+     (mis. 70% - 100%, default 95%) agar nyaman di monitor lebar maupun laptop
+     kecil.
+
+3. NAVIGASI TAB ADMIN YANG RAPI (ANTI SCROLL HORIZONTAL-VERTIKAL ANEH)
+   - Daftar tab di bar atas memakai layout responsif yang rapi (flex-wrap /
+     overflow terkontrol tanpa memunculkan dua scrollbar horizontal+vertikal
+     sekaligus).
+   - Di sebelah kanan header:
+     * Admin biasa hanya melihat: tombol **Tampilan** (Tema & Lebar Layar) dan
+       tombol **Keluar**.
+     * Super Admin melihat tambahan tombol **Pengaturan**.
+
+4. KOMPONEN REUSABLE STANDAR YANG WAJIB ADA DI SETIAP APP
+   - `ErrorBoundary.tsx`    : Menangkap error runtime React agar pengguna tidak
+                              pernah melihat layar putih kosong; menampilkan
+                              pesan ramah + tombol Muat Ulang.
+   - `PaginationBar.tsx`    : Komponen pagination konsisten di semua tabel &
+                              daftar (Menampilkan X-Y dari Z data, dropdown
+                              `10, 20, 25, 50, 100, 500, Semua`, tombol First/
+                              Prev/Halaman/Next/Last).
+   - `SearchableSelect.tsx` : Dropdown dengan kotak pencarian ketik langsung
+                              (cocok untuk 514 Kabupaten/Kota, daftar donatur,
+                              provinsi, dll) yang ramah HP & keyboard.
+   - Sistem Toast Notifikasi: Umpan balik jelas untuk setiap aksi (sukses,
+                              gagal, info, duplikat).
+   - Animasi Loading Bergerak: Setiap tombol simpan, cek WA, upload, sinkron,
+                              dan proses antrean WAJIB memakai ikon berputar
+                              (`Loader2 animate-spin`) + teks progres agar
+                              aplikasi tidak terlihat diam/hang.
+
+================================================================================
+B. CHECKLIST WAJIB DEPLOY GITHUB PAGES + DOMAIN KUSTOM (ANTI HALAMAN PUTIH)
+================================================================================
+Pastikan 6 komponen berikut selalu ada sejak hari pertama membuat aplikasi web
+baru yang akan di-deploy ke GitHub Pages:
+
+1. `vite.config.ts`
+   - Wajib menyertakan `base: './'` (relative path) agar aset JS/CSS tetap
+     termuat baik di domain kustom maupun subpath GitHub Pages.
+
+2. `.github/workflows/deploy.yml`
+   - Workflow GitHub Actions resmi (`actions/checkout@v4`, `setup-node@v4`
+     Node 22, `npm run build`, `touch dist/.nojekyll`,
+     `cp dist/index.html dist/404.html`, `upload-pages-artifact@v3`,
+     `deploy-pages@v4`).
+
+3. `public/404.html` & `public/CNAME`
+   - `public/404.html`: menangani reload atau akses langsung ke subpath
+     (mis. `/admin` atau `/bayar`) agar tidak muncul error 404 GitHub Pages.
+   - `public/CNAME`: berisi 1 baris nama domain kustom (mis.
+     `namadomainanda.web.id`) agar domain tidak ter-reset saat deploy ulang.
+
+4. Favicon Lengkap
+   - Simpan `public/favicon.png` (256x256 atau 512x512) & `public/favicon.svg`,
+     lalu tautkan di `index.html`:
+     `<link rel="icon" type="image/png" href="./favicon.png" />`
+     `<link rel="apple-touch-icon" href="./favicon.png" />`
+
+5. Preview Link WhatsApp Ukuran Besar (Open Graph + Twitter Card)
+   - Simpan gambar banner preview berukuran **1200 x 630 piksel** di
+     `public/og-preview.png`.
+   - Pasang meta tag lengkap di `index.html` menggunakan URL absolut HTTPS
+     domain final:
+     * `og:title`, `og:description`, `og:type` = `website`, `og:url`
+     * `og:image`, `og:image:secure_url`, `og:image:type` = `image/png`
+     * `og:image:width` = `1200`, `og:image:height` = `630`
+     * `twitter:card` = `summary_large_image`, `twitter:title`,
+       `twitter:description`, `twitter:image`
+
+6. Fallback `<div id="root">` & `<noscript>` di `index.html`
+   - Menyediakan kartu loading awal ringan sebelum bundle JS selesai dimuat
+     serta pesan ramah jika JavaScript dinonaktifkan.
+
+================================================================================
+C. TEMPLATE PROMPT SIAP COPAS UNTUK MEMBANGUN APLIKASI BARU
+================================================================================
+Anda cukup menyalin template di bawah ini, ganti bagian di dalam tanda [...],
+lalu tambahkan/tempel detail dari File 01-05 sesuai modul yang dibutuhkan!
+
+--- MULAI SALIN DARI SINI ---
+
+Buatkan aplikasi web lengkap bernama [NAMA APLIKASI] — [SUBJUDUL/PROGRAM]
+dengan tagline "[TAGLINE]" untuk domain [https://domain-anda.web.id/].
+
+ARSITEKTUR & DEPLOY:
+- Pisahkan tegas Frontend (React + Vite + TypeScript + Tailwind CSS, siap
+  deploy GitHub Pages dengan base: './', .github/workflows/deploy.yml,
+  public/404.html, public/CNAME, ErrorBoundary, favicon lengkap, dan meta tag
+  Open Graph 1200x630 + Twitter summary_large_image untuk preview WhatsApp besar)
+  dan Backend tunggal di backend/Code.gs (Google Apps Script terikat Google
+  Sheets + Google Drive + Gmail + API WhatsApp Gateway).
+- Di backend Code.gs wajib pakai pemetaan kolom dinamis berdasarkan nama header,
+  LockService.getScriptLock() untuk operasi tulis, format teks untuk nomor WA
+  (628xxxx bersih), cache ringan agar loading cepat, dan fungsi setupDatabase()
+  yang aman dijalankan berulang.
+
+PEMBAGIAN HALAMAN & ROLE:
+1. Halaman Publik (/#/ dan /#/bayar) tanpa bocorkan pengaturan internal admin:
+   - Form Pendaftaran: cek nomor WA dulu -> jika sudah terdaftar tampilkan data
+     lama dan bisa langsung edit mandiri + tombol ke konfirmasi pembayaran; jika
+     belum terdaftar buka form baru (dengan auto-prefill jika ada database
+     kontak statis sharded JSON). Sertakan pertanyaan gabung "Grup WhatsApp
+     {nama_grup}" (muncul hanya jika diaktifkan di pengaturan).
+   - Form Konfirmasi Pembayaran: cek nomor WA cepat, tampilkan riwayat status
+     bayar per bulan, bisa bayar multi-bulan, kompres bukti transfer sebelum
+     upload ke Google Drive, tampilkan QRIS & Rekening sesuai sakelar
+     pengaturan, plus tombol Call Center Admin & Konfirmasi Manual WA.
+2. Halaman Panel Admin (/#/admin, judul login cukup "Masuk Admin"):
+   - Role Admin: login wajib nomor WA terdaftar di Sheet Akses_Admin; akses tab
+     operasional tanpa menu pengaturan backend/GAS/GitHub.
+   - Role Super Admin: bisa login dengan Kode Akses khusus (fleksibel walau
+     bukan format WA) atau nomor WA Super Admin; akses penuh termasuk Tab Akses
+     Admin & Modal Pengaturan (Identitas, Rekening/QRIS on/off, API WA & sakelar
+     notif WA/Email/Grup Admin, Grup WA Donatur on/off, Call Center, template
+     pesan WA/Email rotasi, dan uji kirim).
+
+MODUL UTAMA YANG DIADOPSI (PILIH/SESUAIKAN):
+- [ ] Dashboard Efisien: 4 kartu KPI, subtab fokus (tidak menumpuk grafik),
+      grafik & tabel harian/pekanan/bulanan, 5 jenis rekap inti, kirim 1x pesan
+      saja (1 foto grafik PNG + caption penuh), pusat kirim manual/terjadwal,
+      editor template dengan placeholder {}, dan notifikasi rekap otomatis
+      harian default jam 21:00 WIB (pakai trigger 5 menit + grafik Charts native
+      Apps Script + arsip di Sheet tanpa menuhin Drive).
+- [ ] Pusat Broadcast WA: tab Data Terdaftar (filter lengkap) + tab Nomor Baru/
+      Manual (input 1 per 1 auto-format 628xxxx, tempel massal, import Excel
+      .xlsx kolom A nomor & kolom B nama + download template Excel). Seleksi
+      cerdas: Pilih Tampil/Lepas Tampil sesuai pagination (akumulatif lintas
+      halaman) + Pilih Semua/Lepas Semua keseluruhan. Tampilkan nomor urut,
+      status lunas/belum, dan jumlah riwayat dijapri (0x/Nx). Rotasi template
+      anti-spam + template ajakan baru (bisa tambah variasi) + upload flyer /
+      QRIS. Opsi jeda 1, 2, 3, 4, 5, 10, 15, 20, 30, 60 menit + isi manual
+      (konfirmasi peringatan bila < 1 menit). Modal konfirmasi sebelum kirim
+      memuat jumlah penerima, jeda, mulai jam berapa, dan target selesai jam
+      berapa. Antrean terjadwal di Sheet Antrean_Pesan.
+- [ ] Kontrol Operasional: Tab Data Master, Tab Konfirmasi Admin, Tab
+      Verifikasi Bukti Transfer, Tab Mutasi & Penyaluran, dan Tab Grup WA
+      (deteksi otomatis anggota grup via API/webhook/scrab).
+- [ ] UI/UX: Mobile-first, mode Terang/Gelap/Sistem, pengatur lebar layar,
+      tipografi rapi + tabular-nums, PaginationBar (default 10; opsi 10, 20,
+      25, 50, 100, 500, Semua), SearchableSelect, judul tab browser singkat,
+      dan animasi loading bergerak di setiap aksi.
+
+--- AKHIR SALIN ---
+================================================================================

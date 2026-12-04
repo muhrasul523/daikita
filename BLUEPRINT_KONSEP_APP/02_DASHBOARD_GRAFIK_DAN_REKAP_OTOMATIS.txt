@@ -1,0 +1,166 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 02: KONSEP DASHBOARD, GRAFIK, REKAP 1x PESAN, & JADWAL OTOMATIS 21:00
+================================================================================
+
+Cocok ditiru untuk aplikasi apapun yang membutuhkan Dashboard eksekutif yang
+rapi (tidak penuh sesak grafik), ekspor gambar grafik PNG siap share, kirim
+laporan ke Grup WA dalam 1 pesan utuh, serta laporan otomatis harian terjadwal.
+
+================================================================================
+A. PRINSIP DESAIN DASHBOARD YANG EFISIEN (ANTI TUMPAH RUAH)
+================================================================================
+Masalah umum dashboard adalah terlalu banyak grafik ditampilkan bersamaan
+sehingga mata bingung dan halaman terlalu panjang. Solusi di konsep ini:
+
+1. BARIS ATAS (HEADER & KONTROL UTAMA)
+   - Pemilih Bulan Fokus (input type="month", default bulan berjalan).
+   - 2 Tombol Pusat Rekap di kanan atas:
+     * "Kirim & Jadwal Rekap" -> membuka Pusat Kirim Rekap (Tab Kirim/Jadwal).
+     * "Otomatis 21:00" -> membuka langsung pengaturan jadwal rekap otomatis
+       (menampilkan indikator visual aktif/nonaktif & jam aktifnya).
+
+2. 4 KARTU KPI RINGKAS (ANGKA TABULAR-NUMS)
+   - KPI 1: Potensi Dana Komitmen / Bulan (berdasarkan donatur aktif + rata-rata).
+   - KPI 2: Donatur Tetap Aktif (aktif vs total terdaftar + pertambahan bulan ini).
+   - KPI 3: Donasi Valid Masuk Bulan Ini (total valid + breakdown komitmen tetap,
+            donasi umum/kelebihan, insidentil + jumlah pending).
+   - KPI 4: Orang Berdonasi & Kepatuhan Bulan Ini (persentase lunas dari aktif
+            + jumlah donatur tetap & insidentil).
+   - Dilengkapi strip ringkasan **Akumulasi Seluruh Periode** (total dana valid
+     sepanjang waktu, total donatur unik, status keanggotaan Grup WA).
+
+3. SUBTAB FOKUS (TAMPILKAN 1 FOKUS PER WAKTU, TANPA MENUMPUK)
+   Pengguna berpindah tampilan lewat tombol subtab yang bersih:
+   - Subtab 1: Grafik & Pertambahan (DashboardCharts)
+     * 1 kanvas grafik terfokus pada satu waktu dengan switcher mode:
+       a) Arus Dana & Komitmen Bulanan (perbandingan target vs realisasi)
+       b) Dana Masuk Valid (Harian / Pekanan / Bulanan) — KHUSUS transaksi
+          berstatus "Valid" dengan acuan **Tanggal Konfirmasi (Waktu_Input)**
+          bukan tanggal transfer manual.
+       c) Pertambahan Donatur Tetap (Harian / Pekanan / Bulanan) — batang
+          pertambahan baru + garis akumulasi total.
+     * Dilengkapi filter rentang waktu cepat (14 Hari, 30 Hari, Bulan Ini,
+       6 Bulan, 12 Bulan, Semua) dan tabel rincian ber-pagination di bawahnya.
+   - Subtab 2: Komitmen Nominal
+     * Pengelompokan jumlah donatur berdasarkan tier nominal komitmen (mis.
+       Rp 50rb, Rp 100rb, Rp 200rb, Lainnya), filter status (Aktif/Non Aktif/
+       Semua), subtotal potensi per tier, dan grafik batang horizontal.
+   - Subtab 3: Sebaran Wilayah
+     * Breakdown hierarkis berdasarkan Pulau -> Provinsi -> Kabupaten/Kota
+       dengan filter wilayah, sorting tabel, pagination, dan jumlah donatur
+       serta potensi per wilayah.
+   - Subtab 4: Rekap Semua / Ringkasan Lengkap
+     * Tabel perbandingan bulanan lintas periode lengkap dengan pencarian,
+       pengurutan kolom, dan pagination.
+
+================================================================================
+B. KONSEP 5 JENIS REKAP INTI & GRAFIK PNG SIAP BAGI
+================================================================================
+Agar tidak terlalu banyak tombol rekap yang membingungkan, seluruh laporan
+diringkas menjadi **5 jenis rekap inti** saja:
+
+1. ringkasan_utama     : Ringkasan Utama (capaian hari ini + bulan ini +
+                         akumulasi keseluruhan)
+2. dana_masuk          : Rekap Dana Masuk Valid (berdasarkan Tgl Konfirmasi,
+                         harian/pekanan/bulanan)
+3. pertambahan_donatur : Rekap Pertambahan Donatur (harian/pekanan/bulanan)
+4. komitmen_nominal    : Rekap Komitmen Nominal (tier nominal & potensi)
+5. sebaran_wilayah     : Rekap Sebaran Wilayah (Top Pulau/Provinsi/Kab-Kota)
+
+MESIN GENERATOR GRAFIK PNG (src/utils/dashboardGraphic.ts):
+- Merender gambar PNG resolusi tinggi langsung di Canvas browser (tanpa
+  library berat).
+- Setiap gambar grafik WAJIB memuat informasi lengkap di dalam gambarnya:
+  * Header brand + Judul grafik yang jelas (menjelaskan itu grafik apa)
+  * Badge filter/periode yang sedang aktif + stempel waktu cetak
+  * Baris kartu KPI utama (2-4 metrik kunci)
+  * Visualisasi grafik (Batang vertikal/garis akumulasi, Batang horizontal,
+    atau Donut breakdown) dengan label angka yang jelas
+  * Footer catatan konteks
+- Mendukung 3 aksi standar (DashboardReportActions):
+  1) Teks Saja        -> kirim pesan teks rekap ke WA
+  2) Grafik + Caption -> kirim 1 pesan gambar PNG + caption teks
+  3) Download Grafik  -> unduh manual file PNG ke perangkat
+
+================================================================================
+C. ATURAN MUTLAK: 1x KIRIM = 1 PESAN SAJA (FOTO + CAPTION UTUH)
+================================================================================
+Pada banyak integrasi WA gateway, mengirim gambar + teks sering keliru dipisah
+menjadi 2 pesan (pesan teks dulu, lalu pesan gambar). Di konsep ini:
+
+1. Saat mode "Grafik + Caption" dipilih, backend (sendWaGroupViaRechat_ &
+   sendWaViaRechat_ dengan flag singleMessageOnly = true) HANYA mengirim
+   **1 pesan saja** dengan `type: 'image'` dan `caption` berisi seluruh teks
+   rekap (batas aman hingga 3.800 karakter).
+2. Jika gateway menolak karena batas panjang caption (HTTP 4xx), backend
+   otomatis mencoba ulang 1x dengan caption dipadatkan ke 1.000 karakter —
+   TIDAK PERNAH memecah menjadi 2 pesan terpisah.
+3. Fallback ke 1 pesan teks biasa HANYA terjadi jika seluruh URL gambar gagal
+   diakses oleh gateway.
+4. File grafik PNG sementara di Google Drive:
+   - Hanya dipakai sejenak agar WA gateway bisa mengambil gambar via URL publik.
+   - TIDAK disimpan permanen di Drive (tidak bikin penuh penyimpanan Drive!).
+   - Otomatis dihapus oleh pembersih terjadwal (TTL ~25 menit, atau diperpanjang
+     otomatis jika laporan dijadwalkan untuk jam mendatang).
+   - Yang diarsipkan permanen cukup data teks & metadatanya di Sheet
+     `Arsip_Laporan_Dashboard`.
+
+================================================================================
+D. PUSAT KIRIM REKAP, TEMPLATE {}, & NOTIFIKASI OTOMATIS JAM 21:00
+================================================================================
+Komponen: DashboardReportCenter.tsx (Modal 3 Tab)
+
+TAB 1 — KIRIM / JADWALKAN REKAP:
+- Pilih salah satu dari 5 Jenis Rekap Inti.
+- Pilih Format Kirim: "Grafik + Caption (1 Pesan)" atau "Teks Saja".
+- Pilih Tujuan:
+  * Grup WA Admin Utama (default dari Pengaturan), atau
+  * Daftar Tujuan Tersimpan (bisa tambah beberapa Grup WA `...@g.us` maupun
+    nomor WA pimpinan/pengurus `628xxxx`), atau
+  * Ketik tujuan khusus langsung.
+- Pilih Waktu Kirim:
+  * "Kirim Sekarang" -> langsung kirim 1 pesan + catat ke Arsip_Laporan_Dashboard.
+  * "Jadwalkan Tanggal & Jam" -> masuk ke Sheet Antrean_Pesan (dengan gambar
+    grafik disiapkan otomatis) dan dikirim otomatis oleh server tepat waktu.
+- Pratinjau Teks Pesan langsung (bisa diedit cepat khusus kiriman kali ini) +
+  tombol Download Grafik PNG.
+
+TAB 2 — NOTIFIKASI OTOMATIS HARIAN (DEFAULT JAM 21:00 WIB):
+- Sakelar Aktif / Nonaktif Notifikasi Otomatis.
+- Pengaturan Waktu: Jam (00-23, default 21) & Menit (00-59, default 00) WIB.
+- Pengaturan Hari Aktif: "Setiap Hari" atau pilih hari tertentu (Min s/d Sab).
+- Pilih Jenis Rekap (diambil dari 5 template di Tab 3) & Format (`Grafik +
+  Caption` atau `Teks Saja`).
+- Pilih / Kelola Daftar Tujuan (ID Grup WA `120363xxxx@g.us` atau Nomor WA
+  `628xxxx` + label nama tujuan).
+- Cara Kerja di Backend Apps Script:
+  * Dipicu otomatis oleh trigger 5 menit (`processScheduledMessagesRecurring`
+    memanggil `checkAndRunAutoReport_()`).
+  * Dilindungi `LockService` + pengecekan `lastRunDate` (maksimal jalan 1x per
+    hari saat waktu WIB >= jam:menit yang diset).
+  * Menghitung metrik langsung dari Google Sheets terbaru secara server-side
+    (`computeServerReportBundle_`).
+  * Jika format `Grafik + Caption`, backend otomatis menggambar grafik PNG
+    native menggunakan Google Apps Script `Charts.newColumnChart()` /
+    `Charts.newBarChart()`, mengunggah sementara, mengirim 1 pesan utuh, lalu
+    menandai penghapusan otomatis file sementara.
+  * Menyimpan status eksekusi terakhir (`lastRunDate`, `lastRunAt`,
+    `lastRunStatus`) agar admin bisa memantau keberhasilan di UI.
+- Tombol **"Uji Kirim Sekarang"** untuk mengetes pengiriman server-side kapan
+  saja tanpa menunggu jam 21:00.
+- Dilengkapi **Kotak Petunjuk Aktivasi Step-by-Step** langsung di dalam tab UI.
+
+TAB 3 — ATUR TEMPLATE PESAN REKAP (DENGAN PLACEHOLDER {}):
+- Editor template untuk masing-masing dari 5 jenis rekap.
+- Daftar klik-salin 25 placeholder dinamis:
+  {lembaga}, {judul}, {periode}, {tanggal_hari_ini}, {waktu_cetak},
+  {dana_valid_hari_ini}, {trx_hari_ini}, {donatur_baru_hari_ini},
+  {total_valid_bulan}, {valid_tetap_bulan}, {valid_tambahan_bulan},
+  {jumlah_trx_bulan}, {pending_bulan}, {donatur_aktif}, {total_donatur},
+  {donatur_baru_bulan}, {potensi_bulanan}, {kepatuhan_pct},
+  {orang_berdonasi_bulan}, {total_valid_semua}, {jumlah_trx_semua},
+  {sudah_grup_wa}, {belum_grup_wa}, {rincian}, {link_admin}.
+- Live Preview hasil render template dengan data riil saat ini.
+- Tombol "Reset Default" per template + "Simpan Template" ke Sheet Pengaturan.
+================================================================================

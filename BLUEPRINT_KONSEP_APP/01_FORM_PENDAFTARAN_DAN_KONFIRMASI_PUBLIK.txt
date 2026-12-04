@@ -1,0 +1,147 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 01: KONSEP FORM PENDAFTARAN & KONFIRMASI PEMBAYARAN PUBLIK
+================================================================================
+
+Cocok ditiru untuk aplikasi apapun yang memiliki portal publik: pendaftaran
+donatur/anggota/peserta, pengecekan status via nomor WA, update data mandiri,
+dan form konfirmasi transfer/pembayaran dengan upload bukti.
+
+================================================================================
+A. KONSEP HALAMAN PENDAFTARAN PUBLIK (PublicPendaftaran)
+================================================================================
+
+1. ALUR CERDAS "CEK NOMOR WHATSAPP DULU" (ANTI DUPLIKAT + EDIT MANDIRI)
+   Langkah 1 — Input Nomor WA:
+   - Pengguna cukup memasukkan nomor WA (boleh format 08xx, +62 8xx, 628xx,
+     dengan spasi atau tanda hubung).
+   - Sistem otomatis membersihkan & menormalkan nomor menjadi format standar
+     internasional bersih: 628xxxxxxxxxx (validasi panjang & awalan).
+   - Saat klik "Lanjutkan / Cek Nomor" (dengan animasi loading bergerak):
+     Sistem mengecek ke database Google Sheets (lookupDonaturByWa).
+
+   Langkah 2A — Jika Nomor WA SUDAH TERDAFTAR di Database:
+   - Jangan sekadar menolak dengan error "Nomor sudah terdaftar"!
+   - Tampilkan kartu konfirmasi berisi SELURUH data yang sudah tercatat:
+     * ID Unik (mis. DN-2026-0001)
+     * Nomor WA, Nama Lengkap, Jenis Kelamin, Email
+     * Asal Daerah / Domisili (Kab/Kota, Provinsi, Pulau)
+     * Nominal Komitmen Bulanan & Tanggal Pengingat
+     * Status Keaktifan & Minat Grup WA
+   - Sediakan 2 aksi utama yang jelas:
+     1) "Edit / Perbarui Data Saya" -> membuka form edit mandiri langsung di
+        tempat (termasuk ganti nomor WA/nama/daerah/nominal/tgl pengingat),
+        lalu simpan lewat action updateDonaturMandiri.
+     2) "Konfirmasi Pembayaran / Donasi" -> tombol langsung menuju halaman
+        konfirmasi pembayaran dengan nomor WA otomatis terbawa (tidak perlu
+        ketik ulang).
+   - Jika pengaturan Grup WA publik aktif, tampilkan juga tombol bergabung ke
+     "Grup WhatsApp {nama_grup}".
+
+   Langkah 2B — Jika Nomor WA BELUM TERDAFTAR di Database:
+   - Sebelum menampilkan form kosong, sistem diam-diam mengecek database
+     kontak statis (sharded JSON 26.000+ kontak di public/data/kontak/XX.json).
+   - Jika nomor ditemukan di basis kontak statis -> otomatis mengisi field
+     Nama Lengkap (dengan format Proper Case rapi) dan Jenis Kelamin, tetap
+     bisa diedit pengguna jika ingin dikoreksi.
+   - Jika tidak ditemukan -> form terbuka kosong siap diisi.
+
+2. STRUKTUR FIELD FORM PENDAFTARAN
+   - Nomor WhatsApp (wajib, auto-normalisasi 628xxxx, tersimpan sebagai teks
+     di Sheet agar tidak berubah jadi angka eksponensial).
+   - Nama Lengkap (wajib).
+   - Jenis Kelamin (Laki-laki / Perempuan -> dipakai juga untuk menentukan
+     sapaan otomatis `{sapaan}`: Bapak/Ustadz vs Ibu/Ustadzah/Saudari).
+   - Email (opsional, untuk notifikasi email jika aktif).
+   - Asal Daerah / Domisili (dropdown pencarian cepat SearchableSelect berisi
+     514 Kabupaten/Kota se-Indonesia; otomatis mengisi Kab_ID, Domisili,
+     Provinsi, dan Pulau secara konsisten untuk analitik Dashboard!).
+   - Nominal Komitmen Bulanan (pilihan tombol nominal cepat + input manual
+     berformat Rupiah otomatis).
+   - Tanggal Pengingat Rutin Bulanan (pilihan tanggal 1 sampai 31, default
+     mengikuti pengaturan lembaga).
+   - Minat Bergabung Grup WhatsApp:
+     * Pertanyaan ditulis eksplisit: "Apakah bersedia bergabung ke Grup
+       WhatsApp {nama_grup}?" (Pilihan: Ya / Tidak).
+     * Bagian ini hanya muncul jika sakelar tampilkan Grup WA publik aktif.
+   - Catatan: Pertanyaan "via perantara / panitia" ditiadakan agar form publik
+     ringkas, cepat diisi, dan bersih.
+
+3. PROSES SIMPAN & NOTIFIKASI OTOMATIS PASCA PENDAFTARAN
+   - Saat tombol Daftar diklik: tampil animasi loading bergerak (mencegah
+     double-submit).
+   - Backend memakai LockService.getScriptLock(), cek ulang duplikasi nomor WA,
+     generate ID Unik berurutan, lalu simpan ke Sheet Master_Donatur.
+   - Notifikasi otomatis (masing-masing mematuhi sakelar on/off di Pengaturan):
+     1) WA Pesan 1 ke Pendaftar (langsung): berisi sambutan, ringkasan data,
+        rekening, catatan QRIS, link konfirmasi web, dan link grup WA (rotasi
+        template anti-spam).
+     2) WA Pesan 2 ke Pendaftar (terjadwal otomatis jeda 1 menit di Sheet
+        Antrean_Pesan): arahan untuk menyimpan (save) nomor resmi lembaga agar
+        link dapat diklik & pesan berikutnya lancar.
+     3) Email ke Pendaftar (jika email diisi & fitur Email aktif).
+     4) Notifikasi ke Grup WA Khusus Admin (jika aktif): memberitahu tim admin
+        secara real-time bahwa ada pendaftar baru lengkap dengan detailnya.
+   - Layar Sukses menampilkan ringkasan pendaftaran, tombol "Konfirmasi
+     Pembayaran Sekarang", tombol "Gabung Grup WhatsApp {nama_grup}" (jika
+     aktif & minat Ya), serta kartu Rekening/QRIS (sesuai sakelar tampil) dan
+     tombol hubungi Call Center Admin.
+
+================================================================================
+B. KONSEP HALAMAN KONFIRMASI PEMBAYARAN PUBLIK (PublicPembayaran)
+================================================================================
+
+1. ALUR CEPAT CEK DATA & RIWAYAT PEMBAYARAN
+   - Pengguna memasukkan Nomor WA -> sistem melakukan lookup cepat ke backend.
+   - Jika ditemukan:
+     * Tampilkan kartu profil ringkas (Nama, ID, Domisili, Nominal Komitmen)
+       plus tombol cepat untuk ubah profil jika perlu.
+     * Tampilkan **Riwayat Pembayaran & Status per Bulan** (Lunas, Menunggu
+       Verifikasi/Pending, atau Belum Bayar) agar pengguna tahu bulan mana yang
+       sudah dibayar dan mana yang belum.
+
+2. KONSEP PEMBAYARAN MULTI-BULAN & SPLIT DANA (KOMITMEN VS DONASI UMUM)
+   - Pengguna dapat memilih 1 bulan atau BEBERAPA bulan sekaligus dalam 1 kali
+     transfer (contoh: bayar 3 bulan sekaligus).
+   - Konsep pemisahan dana (penting untuk akuntansi/rekap!):
+     * "Donasi Umum / Tambahan" bukanlah orangnya, melainkan kelebihan dananya.
+     * Contoh: Komitmen donatur tetap Rp 100.000/bulan, tetapi ia mentransfer
+       Rp 150.000 untuk 1 bulan.
+     * Sistem otomatis memecah pencatatan:
+       - Nominal_Komitmen = Rp 100.000
+       - Donasi_Lainnya (Donasi Umum / Kelebihan) = Rp 50.000
+       - Nominal_Transfer (Total) = Rp 150.000
+     * Kelebihan tersebut juga otomatis dicatat ke Sheet Donasi_Lainnya agar
+       pelaporan porsi komitmen tetap vs dana tambahan selalu akurat.
+   - Validasi tanggal transfer minimal (TRANSFER_MIN_DATE) untuk mencegah salah
+     input tahun.
+
+3. UPLOAD BUKTI TRANSFER TERKOMPRESI KE GOOGLE DRIVE
+   - Pengguna memilih foto/screenshot bukti transfer dari galeri/file.
+   - Frontend otomatis mengompresi gambar di browser (client-side canvas
+     compression) sebelum dikirim sebagai base64 agar proses upload super cepat
+     di sinyal HP dan tidak membebani kuota Google Drive.
+   - Backend menyimpan file ke folder Drive tertata (otomatis sub-folder per
+     tahun/bulan), mengatur izin lihat, dan menyimpan link Drive pada baris
+     transaksi di Sheet Transaksi_Donasi.
+
+4. TAMPILAN REKENING, QRIS, CALL CENTER, & KONFIRMASI MANUAL WA
+   - Kartu Rekening & Gambar QRIS tampil secara dinamis mengikuti sakelar
+     `showRekening` dan `showQris` di Pengaturan (lengkap dengan tombol Salin
+     Nomor Rekening & tombol Download/Perbesar Gambar QRIS).
+   - Jika pengguna kesulitan upload atau ingin kirim bukti langsung lewat chat,
+     tersedia tombol **Konfirmasi Manual via WhatsApp** yang mengarah ke nomor
+     Call Center Admin dengan pesan otomatis terisi (dari template
+     `waManualConfirmTemplate`: nama, ID, nomor WA, bulan, tanggal transfer,
+     nominal, keterangan).
+   - Setiap konfirmasi pembayaran baru yang disubmit otomatis mengirim
+     notifikasi ringkas ke **Grup WA Khusus Admin** (jika sakelar aktif) agar
+     admin segera melakukan verifikasi.
+
+5. PRINSIP BERSIH HALAMAN PUBLIK
+   - Jangan menampilkan pesan teknis atau status pengaturan internal admin
+     (mis. "Grup WA dinonaktifkan oleh admin di menu pengaturan"). Jika fitur
+     dimatikan, elemennya cukup tidak dirender di halaman publik.
+   - Navigasi publik sederhana: tab/tautan Pendaftaran, Konfirmasi Pembayaran,
+     tombol Call Center Admin, dan akses masuk Admin yang rapi di header/footer.
+================================================================================

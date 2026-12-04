@@ -1,0 +1,159 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 00: INDEKS MODUL & ARSITEKTUR UMUM SISTEM
+================================================================================
+
+Folder ini berisi dokumentasi lengkap seluruh konsep, fitur, alur kerja,
+pengaturan, struktur database, UI/UX, dan standar deploy yang dipakai pada
+aplikasi DAIKITA.
+
+CARA MENGGUNAKAN FOLDER INI UNTUK MEMBUAT APLIKASI BARU:
+1. Pilih file .txt sesuai modul yang ingin ditiru/diadopsi.
+2. Salin (copy-paste) isi file tersebut (atau bab tertentu saja) ke prompt
+   pengembangan aplikasi baru Anda, lalu sesuaikan nama aplikasi, istilah
+   domain (misal: Donatur -> Anggota/Siswa/Pelanggan/Nasabah), dan warna brand.
+3. Gunakan bagian "PROMPT SIAP COPAS" pada file 06 untuk mempercepat pembuatan
+   rangka aplikasi baru.
+
+--------------------------------------------------------------------------------
+DAFTAR FILE DALAM FOLDER BLUEPRINT_KONSEP_APP
+--------------------------------------------------------------------------------
+00_INDEX_DAN_ARSITEKTUR_UMUM.txt
+   -> Peta modul, arsitektur Frontend + Backend Serverless, strategi loading
+      super cepat, routing publik vs admin, dan keamanan dasar.
+
+01_FORM_PENDAFTARAN_DAN_KONFIRMASI_PUBLIK.txt
+   -> Konsep halaman publik (Pendaftaran dengan cek WA instan, edit data
+      mandiri, auto-prefill 26rb kontak; Konfirmasi Pembayaran multi-bulan,
+      split nominal komitmen vs tambahan/umum, upload bukti terkompresi,
+      QRIS/rekening fleksibel, tombol Call Center & konfirmasi manual WA).
+
+02_DASHBOARD_GRAFIK_DAN_REKAP_OTOMATIS.txt
+   -> Konsep Dashboard analitik ringkas (tidak menumpuk grafik), grafik & tabel
+      harian/pekanan/bulanan, 5 jenis rekap inti, kirim 1x pesan saja (foto
+      grafik PNG + caption penuh), pusat kirim manual/terjadwal, jadwal rekap
+      otomatis harian (default 21:00 WIB), editor template {}, dan arsip Sheet.
+
+03_BROADCAST_WA_DAN_JADWAL_ANTREAN.txt
+   -> Konsep Pusat Broadcast WA: sumber Data Terdaftar + Nomor Baru/Manual
+      (satuan, tempel massal, import Excel .xlsx + download template), seleksi
+      per halaman pagination (Pilih Tampil/Lepas Tampil akumulatif) & Pilih
+      Semua, pelacakan riwayat japri (0x/Nx), rotasi template anti-spam +
+      template ajakan baru, lampiran QRIS/Flyer, opsi jeda 1-60 menit +
+      konfirmasi jeda singkat (<1 menit), modal konfirmasi sebelum kirim
+      (jumlah penerima, jeda, mulai jam, target selesai), dan antrean server.
+
+04_KONTROLLING_OPERASIONAL_DONATUR_VERIFIKASI_MUTASI_GRUPWA.txt
+   -> Konsep 5 tab operasional harian: Master Data, Input Konfirmasi Admin,
+      Verifikasi Bukti Transfer, Mutasi & Penyaluran, serta Sinkronisasi &
+      Deteksi Otomatis Anggota Grup WhatsApp.
+
+05_AKSES_ROLE_PENGATURAN_DAN_DATABASE_SHEET.txt
+   -> Konsep pembagian hak akses (Publik / Admin / Super Admin), login WA vs
+      kode akses Super Admin, daftar lengkap seluruh menu Pengaturan, skema 7
+      Sheet Google Sheets, dan disiplin kode backend Apps Script.
+
+06_TAMPILAN_UI_UX_DAN_DEPLOY_GITHUB_PAGES.txt
+   -> Konsep desain UI/UX modern mobile-first, tema Terang/Gelap/Sistem,
+      pengaturan lebar layar, komponen standar (Pagination, SearchableSelect,
+      ErrorBoundary, Toast, animasi loading), konfigurasi wajib GitHub Pages +
+      domain kustom + preview link WhatsApp besar, dan template prompt siap
+      copy-paste.
+
+================================================================================
+1. ARSITEKTUR SISTEM (PEMISAHAN TEGAS FRONTEND - BACKEND)
+================================================================================
+
+A. FRONTEND (Single Page Application - Static Hosting di GitHub Pages)
+   - Framework    : React 19 + TypeScript + Vite + Tailwind CSS v4
+   - Ikon         : lucide-react
+   - Excel I/O    : read-excel-file (import .xlsx) & write-excel-file (template .xlsx)
+   - Hosting      : GitHub Pages dengan domain kustom (mis. dakwahpelosok.web.id)
+   - Build Base   : base: './' pada vite.config.ts agar aman dari halaman putih
+   - Routing      : Hash / Path-aware routing yang memisahkan:
+                    * Halaman Publik Daftar     : / atau /#/daftar
+                    * Halaman Publik Konfirmasi : /bayar atau /#/bayar
+                    * Halaman Panel Admin       : /admin atau /#/admin
+   - Judul Tab    : Dinamis dan singkat per halaman/tab, contoh:
+                    * "Dakwah Pelosok - Daftar"
+                    * "Dakwah Pelosok - Konfirmasi"
+                    * "Dakwah Pelosok - Admin"
+                    * "Dakwah Pelosok - Dashboard" / "Broadcast" / dst.
+
+B. BACKEND SERVERLESS (Google Apps Script - file tunggal backend/Code.gs)
+   - Database     : Google Sheets (terikat langsung dengan Apps Script)
+   - Arsip File   : Google Drive (Folder ID dapat dikonfigurasi untuk logo,
+                    QRIS, bukti transfer, flyer broadcast, dan gambar grafik
+                    sementara yang otomatis dibersihkan/auto-cleanup)
+   - Notifikasi WA: Integrasi HTTP POST ke WA Gateway (ReChat API) mendukung
+                    kirim ke nomor pribadi (628xxxx) maupun Grup WA (...@g.us),
+                    baik teks saja maupun 1 pesan gambar + caption.
+   - Notifikasi Email: GmailApp (mendukung alias pengirim & nama pengirim)
+   - Otomatisasi  : Time-driven Trigger Apps Script setiap 5 menit untuk
+                    memproses antrean pesan terjadwal, follow-up jeda 1 menit,
+                    jadwal rekap otomatis (default jam 21:00 WIB), dan
+                    pembersihan file grafik sementara.
+   - Webhook      : Menerima webhook masuk di doPost() tanpa parameter "action"
+                    untuk deteksi otomatis anggota Grup WA.
+   - Salinan Kode : File backend/Code.gs selalu disimpan di repositori GitHub
+                    agar mudah disalin/diperbarui ke editor Google Apps Script.
+
+================================================================================
+2. STRATEGI KECEPATAN & LOADING MINIMALIS (SKALA RIBUAN DATA)
+================================================================================
+Konsep agar aplikasi terasa instan meski database berisi ribuan hingga puluhan
+ribu baris:
+
+1. Bootstrap Publik Ringan (getPublicConfig)
+   - Halaman publik TIDAK menarik data seluruh donatur/transaksi.
+   - Hanya menarik konfigurasi publik ringan (nama lembaga, logo, QRIS,
+     rekening, call center, link grup jika diaktifkan) dan di-cache di:
+     * Backend: CacheService.getScriptCache() selama 5 menit.
+     * Browser: localStorage (stale-while-revalidate: tampil instan dari cache,
+       lalu sinkron diam-diam di latar belakang).
+
+2. Pencarian Nomor WA Super Cepat (lookupDonaturByWa)
+   - Saat user mengetik nomor WA untuk daftar / konfirmasi bayar, frontend
+     memanggil endpoint khusus lookup 1 nomor saja (bukan download semua data).
+   - Backend memanfaatkan CacheService per nomor WA (TTL 3 menit) + pembacaan
+     kolom WA terindeks.
+
+3. Prefill 26.000+ Data Kontak Statis Tanpa Bebani Server (Sharded JSON)
+   - Data kontak besar (mis. CSV 26.000+ baris berisi nomor WA, nama, gender)
+     dipecah menjadi 100 file JSON statis kecil berdasarkan 2 digit terakhir
+     nomor WA di public/data/kontak/00.json sampai 99.json.
+   - Saat user mendaftar dengan nomor baru (belum ada di Google Sheets),
+     frontend hanya mengunduh 1 file shard kecil (~10-20 KB, di-cache browser),
+     lalu otomatis mengisi Nama Lengkap dan Jenis Kelamin secara instan!
+
+4. Optimasi Halaman Admin (Ribuan Baris)
+   - Pencarian menggunakan React useDeferredValue agar ketikan tidak lag.
+   - Seluruh tabel & daftar panjang memakai PaginationBar (default 10 data per
+     halaman, opsi: 10, 20, 25, 50, 100, 500, Semua).
+   - Pencocokan status (Lunas/Pending/Belum Bayar, Riwayat Japri, Seleksi
+     Broadcast) menggunakan struktur Map dan Set (kompleksitas O(1), bukan
+     loop bersarang O(N^2)).
+   - Semua proses simpan/kirim/sinkronisasi selalu menampilkan ikon/animasi
+     loading bergerak (Loader2 animate-spin) agar antarmuka tidak terasa diam.
+
+================================================================================
+3. PRINSIP KEAMANAN & PRIVASI DATA
+================================================================================
+1. Data sensitif (API Key WA, daftar tujuan laporan admin, ID grup admin,
+   jadwal rekap otomatis, data seluruh pengguna) TIDAK pernah dikirim pada
+   endpoint publik (getPublicConfig).
+2. Akses panel admin memakai token sesi berjangka waktu (TTL 6 jam) yang
+   divalidasi di sisi server pada setiap aksi GET/POST admin.
+3. Pemisahan tegas izin aksi backend:
+   - Publik      : getPublicConfig, lookupDonaturByWa, registerDonatur,
+                   updateDonaturMandiri, submitPembayaran (donatur rutin).
+   - Admin       : baca data operasional, verifikasi, penyaluran, grup WA,
+                   broadcast, kirim & atur rekap dashboard.
+   - Super Admin : ubah Pengaturan sistem/API/template utama, uji notifikasi,
+                   kelola Akses Admin (tambah/edit/hapus admin).
+4. Semua operasi tulis Google Sheets yang rawan bentrok dilindungi
+   LockService.getScriptLock() dengan timeout yang aman.
+5. Pengaturan internal admin/superadmin TIDAK pernah ditampilkan narasinya di
+   halaman publik (contoh: jika grup WA dinonaktifkan di pengaturan, bagian
+   grup WA cukup disembunyikan begitu saja tanpa menulis "dinonaktifkan admin").
+================================================================================

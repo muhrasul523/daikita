@@ -510,10 +510,24 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     [filteredDonors, donorPage, donorPageSize]
   );
 
-  const selectedInFilteredCount = useMemo(() => {
-    const idSet = new Set(selectedIds);
-    return filteredDonors.reduce((acc, d) => acc + (idSet.has(d.idDonatur) ? 1 : 0), 0);
-  }, [filteredDonors, selectedIds]);
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const selectedInFilteredCount = useMemo(
+    () => filteredDonors.reduce((acc, d) => acc + (selectedIdSet.has(d.idDonatur) ? 1 : 0), 0),
+    [filteredDonors, selectedIdSet]
+  );
+
+  const selectedInPageCount = useMemo(
+    () => paginatedDonors.items.reduce((acc, d) => acc + (selectedIdSet.has(d.idDonatur) ? 1 : 0), 0),
+    [paginatedDonors.items, selectedIdSet]
+  );
+
+  const isAllInPageSelected =
+    paginatedDonors.items.length > 0 && selectedInPageCount === paginatedDonors.items.length;
+  const isSomeInPageSelected = selectedInPageCount > 0 && !isAllInPageSelected;
+  const isAllInFilteredSelected =
+    filteredDonors.length > 0 && selectedInFilteredCount === filteredDonors.length;
+  const isDonorListPaginated = paginatedDonors.items.length < filteredDonors.length;
 
   const donorByWaMap = useMemo(() => {
     const map = new Map<string, Donatur>();
@@ -558,6 +572,20 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     () => filteredManualTargets.reduce((acc, t) => acc + (t.selected ? 1 : 0), 0),
     [filteredManualTargets]
   );
+
+  const selectedInPageManualCount = useMemo(
+    () => paginatedManual.items.reduce((acc, t) => acc + (t.selected ? 1 : 0), 0),
+    [paginatedManual.items]
+  );
+
+  const isAllInPageManualSelected =
+    paginatedManual.items.length > 0 && selectedInPageManualCount === paginatedManual.items.length;
+  const isSomeInPageManualSelected =
+    selectedInPageManualCount > 0 && !isAllInPageManualSelected;
+  const isAllInFilteredManualSelected =
+    filteredManualTargets.length > 0 &&
+    selectedFilteredManualCount === filteredManualTargets.length;
+  const isManualListPaginated = paginatedManual.items.length < filteredManualTargets.length;
 
   const selectedDonors = useMemo(() => {
     const idSet = new Set(selectedIds);
@@ -763,6 +791,29 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
 
   const handleToggleDonor = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleSelectCurrentPageDonors = () => {
+    if (paginatedDonors.items.length === 0) return;
+    setSelectedIds((prev) => {
+      const merged = new Set(prev);
+      paginatedDonors.items.forEach((d) => merged.add(d.idDonatur));
+      return Array.from(merged);
+    });
+  };
+
+  const handleDeselectCurrentPageDonors = () => {
+    if (paginatedDonors.items.length === 0) return;
+    const pageSet = new Set(paginatedDonors.items.map((d) => d.idDonatur));
+    setSelectedIds((prev) => prev.filter((id) => !pageSet.has(id)));
+  };
+
+  const handleToggleCurrentPageDonors = () => {
+    if (isAllInPageSelected) {
+      handleDeselectCurrentPageDonors();
+    } else {
+      handleSelectCurrentPageDonors();
+    }
   };
 
   const handleSelectAllFiltered = () => {
@@ -994,6 +1045,30 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     if (previewDonorId === id) setPreviewDonorId('');
   };
 
+  const handleSelectCurrentPageManual = () => {
+    if (paginatedManual.items.length === 0) return;
+    const pageIds = new Set(paginatedManual.items.map((t) => t.id));
+    setManualTargets((prev) =>
+      prev.map((t) => (pageIds.has(t.id) ? { ...t, selected: true } : t))
+    );
+  };
+
+  const handleDeselectCurrentPageManual = () => {
+    if (paginatedManual.items.length === 0) return;
+    const pageIds = new Set(paginatedManual.items.map((t) => t.id));
+    setManualTargets((prev) =>
+      prev.map((t) => (pageIds.has(t.id) ? { ...t, selected: false } : t))
+    );
+  };
+
+  const handleToggleCurrentPageManual = () => {
+    if (isAllInPageManualSelected) {
+      handleDeselectCurrentPageManual();
+    } else {
+      handleSelectCurrentPageManual();
+    }
+  };
+
   const handleSelectAllFilteredManual = () => {
     const targetIds = new Set(filteredManualTargets.map((t) => t.id));
     setManualTargets((prev) =>
@@ -1006,6 +1081,10 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     setManualTargets((prev) =>
       prev.map((t) => (targetIds.has(t.id) ? { ...t, selected: false } : t))
     );
+  };
+
+  const handleClearManualSelection = () => {
+    setManualTargets((prev) => prev.map((t) => ({ ...t, selected: false })));
   };
 
   const handleClearManualTargets = () => {
@@ -1411,30 +1490,65 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
               </div>
               {recipientTab === 'donatur' ? (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={filteredDonors.length === 0}
-                    onClick={handleSelectAllFiltered}
-                    className="rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 disabled:opacity-45 whitespace-nowrap cursor-pointer"
-                  >
-                    Tandai Semua ({filteredDonors.length})
-                  </button>
+                  {isDonorListPaginated && (
+                    <>
+                      {!isAllInPageSelected && (
+                        <button
+                          type="button"
+                          disabled={paginatedDonors.items.length === 0}
+                          onClick={handleSelectCurrentPageDonors}
+                          title="Centang hanya donatur yang tampil di halaman pagination ini (pilihan halaman sebelumnya tetap tersimpan)"
+                          className="inline-flex items-center gap-1 rounded-xl border border-sky-200 dark:border-sky-700 bg-sky-50/85 dark:bg-sky-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-sky-800 dark:text-sky-200 hover:bg-sky-100 disabled:opacity-45 whitespace-nowrap tabular-nums cursor-pointer"
+                        >
+                          <Check className="h-3 w-3 shrink-0" />
+                          <span>
+                            Pilih Tampil ({paginatedDonors.items.length.toLocaleString('id-ID')})
+                          </span>
+                        </button>
+                      )}
+                      {selectedInPageCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleDeselectCurrentPageDonors}
+                          title="Lepas centang hanya pada donatur yang tampil di halaman ini"
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 whitespace-nowrap tabular-nums cursor-pointer"
+                        >
+                          <Square className="h-3 w-3 shrink-0" />
+                          <span>
+                            Lepas Tampil ({selectedInPageCount.toLocaleString('id-ID')})
+                          </span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {!isAllInFilteredSelected && (
+                    <button
+                      type="button"
+                      disabled={filteredDonors.length === 0}
+                      onClick={handleSelectAllFiltered}
+                      title="Centang seluruh data donatur sesuai filter aktif (semua halaman)"
+                      className="rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 disabled:opacity-45 whitespace-nowrap tabular-nums cursor-pointer"
+                    >
+                      Pilih Semua ({filteredDonors.length.toLocaleString('id-ID')})
+                    </button>
+                  )}
                   {selectedInFilteredCount > 0 && (
                     <button
                       type="button"
                       onClick={handleDeselectFiltered}
-                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                      title="Lepas centang semua donatur sesuai filter aktif"
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap tabular-nums cursor-pointer"
                     >
-                      Lepas Filter ({selectedInFilteredCount})
+                      Lepas Semua ({selectedInFilteredCount.toLocaleString('id-ID')})
                     </button>
                   )}
                   {selectedIds.length > selectedInFilteredCount && (
                     <button
                       type="button"
                       onClick={handleClearSelection}
-                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap tabular-nums cursor-pointer"
                     >
-                      Bersihkan ({selectedIds.length})
+                      Bersihkan ({selectedIds.length.toLocaleString('id-ID')})
                     </button>
                   )}
                 </div>
@@ -1442,21 +1556,67 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5">
                   {manualTargets.length > 0 && (
                     <>
-                      <button
-                        type="button"
-                        disabled={filteredManualTargets.length === 0}
-                        onClick={handleSelectAllFilteredManual}
-                        className="rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 disabled:opacity-45 whitespace-nowrap cursor-pointer"
-                      >
-                        Tandai Semua ({filteredManualTargets.length})
-                      </button>
+                      {isManualListPaginated && (
+                        <>
+                          {!isAllInPageManualSelected && (
+                            <button
+                              type="button"
+                              disabled={paginatedManual.items.length === 0}
+                              onClick={handleSelectCurrentPageManual}
+                              title="Centang hanya nomor yang tampil di halaman pagination ini (pilihan halaman sebelumnya tetap tersimpan)"
+                              className="inline-flex items-center gap-1 rounded-xl border border-sky-200 dark:border-sky-700 bg-sky-50/85 dark:bg-sky-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-sky-800 dark:text-sky-200 hover:bg-sky-100 disabled:opacity-45 whitespace-nowrap tabular-nums cursor-pointer"
+                            >
+                              <Check className="h-3 w-3 shrink-0" />
+                              <span>
+                                Pilih Tampil (
+                                {paginatedManual.items.length.toLocaleString('id-ID')})
+                              </span>
+                            </button>
+                          )}
+                          {selectedInPageManualCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleDeselectCurrentPageManual}
+                              title="Lepas centang hanya pada nomor yang tampil di halaman ini"
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 whitespace-nowrap tabular-nums cursor-pointer"
+                            >
+                              <Square className="h-3 w-3 shrink-0" />
+                              <span>
+                                Lepas Tampil (
+                                {selectedInPageManualCount.toLocaleString('id-ID')})
+                              </span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {!isAllInFilteredManualSelected && (
+                        <button
+                          type="button"
+                          disabled={filteredManualTargets.length === 0}
+                          onClick={handleSelectAllFilteredManual}
+                          title="Centang seluruh nomor manual sesuai filter aktif (semua halaman)"
+                          className="rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 disabled:opacity-45 whitespace-nowrap tabular-nums cursor-pointer"
+                        >
+                          Pilih Semua ({filteredManualTargets.length.toLocaleString('id-ID')})
+                        </button>
+                      )}
                       {selectedFilteredManualCount > 0 && (
                         <button
                           type="button"
                           onClick={handleDeselectFilteredManual}
-                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                          title="Lepas centang semua nomor manual sesuai filter aktif"
+                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap tabular-nums cursor-pointer"
                         >
-                          Lepas ({selectedFilteredManualCount})
+                          Lepas Semua ({selectedFilteredManualCount.toLocaleString('id-ID')})
+                        </button>
+                      )}
+                      {selectedManualTargets.length > selectedFilteredManualCount && (
+                        <button
+                          type="button"
+                          onClick={handleClearManualSelection}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap tabular-nums cursor-pointer"
+                        >
+                          Bersihkan ({selectedManualTargets.length.toLocaleString('id-ID')})
                         </button>
                       )}
                       <button
@@ -1925,6 +2085,41 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
           {/* Daftar Checklist Penerima */}
           {recipientTab === 'donatur' ? (
             <>
+              {filteredDonors.length > 0 && (
+                <div className="px-4 py-2 border-b border-slate-200/70 dark:border-slate-700/70 bg-slate-50/80 dark:bg-slate-900/55 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isAllInPageSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = isSomeInPageSelected;
+                      }}
+                      onChange={handleToggleCurrentPageDonors}
+                      className="rounded accent-emerald-600 cursor-pointer"
+                    />
+                    <span className="tabular-nums">
+                      {isAllInPageSelected
+                        ? `Lepas yang tampil di halaman ini (${(
+                            paginatedDonors.startIndex + 1
+                          ).toLocaleString('id-ID')}–${(
+                            paginatedDonors.startIndex + paginatedDonors.items.length
+                          ).toLocaleString('id-ID')})`
+                        : `Pilih yang tampil di halaman ini (${(
+                            paginatedDonors.startIndex + 1
+                          ).toLocaleString('id-ID')}–${(
+                            paginatedDonors.startIndex + paginatedDonors.items.length
+                          ).toLocaleString('id-ID')})`}
+                    </span>
+                  </label>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    Halaman ini:{' '}
+                    <strong className="text-emerald-700 dark:text-emerald-300">
+                      {selectedInPageCount}/{paginatedDonors.items.length}
+                    </strong>{' '}
+                    terpilih
+                  </span>
+                </div>
+              )}
               <div className="max-h-[480px] overflow-y-auto clean-scroll divide-y divide-slate-200/70 dark:divide-slate-700/70">
                 {filteredDonors.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -1933,7 +2128,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                 ) : (
                   paginatedDonors.items.map((d, idx) => {
                     const absoluteIdx = paginatedDonors.startIndex + idx;
-                    const checked = selectedIds.includes(d.idDonatur);
+                    const checked = selectedIdSet.has(d.idDonatur);
                     const st = donorStatusMap.get(d.idDonatur) || 'Belum Bayar';
                     const japri = getJapriInfo(d.noWa, d.idDonatur);
                     const rowMsg = buildMessageForDonor(d, absoluteIdx);
@@ -2060,6 +2255,41 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
             </>
           ) : (
             <>
+              {filteredManualTargets.length > 0 && (
+                <div className="px-4 py-2 border-b border-slate-200/70 dark:border-slate-700/70 bg-slate-50/80 dark:bg-slate-900/55 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isAllInPageManualSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = isSomeInPageManualSelected;
+                      }}
+                      onChange={handleToggleCurrentPageManual}
+                      className="rounded accent-emerald-600 cursor-pointer"
+                    />
+                    <span className="tabular-nums">
+                      {isAllInPageManualSelected
+                        ? `Lepas yang tampil di halaman ini (${(
+                            paginatedManual.startIndex + 1
+                          ).toLocaleString('id-ID')}–${(
+                            paginatedManual.startIndex + paginatedManual.items.length
+                          ).toLocaleString('id-ID')})`
+                        : `Pilih yang tampil di halaman ini (${(
+                            paginatedManual.startIndex + 1
+                          ).toLocaleString('id-ID')}–${(
+                            paginatedManual.startIndex + paginatedManual.items.length
+                          ).toLocaleString('id-ID')})`}
+                    </span>
+                  </label>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    Halaman ini:{' '}
+                    <strong className="text-emerald-700 dark:text-emerald-300">
+                      {selectedInPageManualCount}/{paginatedManual.items.length}
+                    </strong>{' '}
+                    terpilih
+                  </span>
+                </div>
+              )}
               <div className="max-h-[480px] overflow-y-auto clean-scroll divide-y divide-slate-200/70 dark:divide-slate-700/70">
                 {manualTargets.length === 0 ? (
                   <div className="p-8 text-center space-y-1">

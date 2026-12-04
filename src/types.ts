@@ -432,7 +432,7 @@ export interface SendAdminGroupReportResult {
   antreanItem?: ScheduledMessageItem;
 }
 
-export type PageSizeOption = 10 | 20 | 50 | 100 | 500 | 'all';
+export type PageSizeOption = 10 | 20 | 25 | 50 | 100 | 500 | 'all';
 
 export interface SyncGroupMembersResult {
   source: 'rechat_api' | 'scrab_import' | 'local';

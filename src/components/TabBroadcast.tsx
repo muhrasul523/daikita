@@ -1,5 +1,6 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -162,7 +163,66 @@ function formatServerScheduleStr(date: Date): string {
   )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-const DELAY_PRESETS = [5, 10, 20, 30, 60];
+const DELAY_PRESET_MINUTES = [1, 2, 3, 4, 5, 10, 15, 20, 30, 60] as const;
+const MIN_PRESET_DELAY_SECONDS = DELAY_PRESET_MINUTES[0] * 60;
+const MAX_DELAY_SECONDS = 24 * 60 * 60;
+
+const HARI_SHORT_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const BULAN_SHORT_ID = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+];
+
+function formatDelayHuman(totalSeconds: number): string {
+  const sec = Math.max(0, Math.round(totalSeconds));
+  if (sec < 60) return `${sec} detik`;
+  const days = Math.floor(sec / 86400);
+  const hours = Math.floor((sec % 86400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const remSec = sec % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} hari`);
+  if (hours > 0) parts.push(`${hours} jam`);
+  if (mins > 0) parts.push(`${mins} menit`);
+  if (remSec > 0) parts.push(`${remSec} detik`);
+  return parts.join(' ');
+}
+
+function formatCountdownClock(totalSeconds: number): string {
+  const sec = Math.max(0, Math.round(totalSeconds));
+  if (sec < 60) return `${sec}d`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hours = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  if (hours > 0) return `${hours}:${pad(mins)}:${pad(rem)}`;
+  return `${pad(mins)}:${pad(rem)}`;
+}
+
+function formatClockOnly(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatDateShortIndo(date: Date): string {
+  return `${HARI_SHORT_ID[date.getDay()]}, ${date.getDate()} ${BULAN_SHORT_ID[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function formatDelayInputFromSeconds(seconds: number, unit: 'minutes' | 'seconds'): string {
+  if (unit === 'seconds') return String(Math.max(1, Math.round(seconds)));
+  const mins = seconds / 60;
+  return Number.isInteger(mins) ? String(mins) : String(Math.round(mins * 100) / 100);
+}
 
 const INVITE_TEMPLATE_VARIABLES = [
   '{sapaan}',
@@ -259,7 +319,16 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
   const [isUploadingFlyer, setIsUploadingFlyer] = useState(false);
   const [flyerCaption, setFlyerCaption] = useState('');
   const [alsoSendEmail, setAlsoSendEmail] = useState<boolean>(false);
-  const [delaySeconds, setDelaySeconds] = useState<number>(10);
+  const [delaySeconds, setDelaySeconds] = useState<number>(60);
+  const [delayInputUnit, setDelayInputUnit] = useState<'minutes' | 'seconds'>('minutes');
+  const [delayInputRaw, setDelayInputRaw] = useState<string>('1');
+  const [pendingShortDelay, setPendingShortDelay] = useState<{
+    seconds: number;
+    unit: 'minutes' | 'seconds';
+  } | null>(null);
+  const [showSendConfirmModal, setShowSendConfirmModal] = useState(false);
+  const [ackShortDelayInSendModal, setAckShortDelayInSendModal] = useState(false);
+  const [confirmClockMs, setConfirmClockMs] = useState<number>(() => Date.now());
   const [sendMode, setSendMode] = useState<'now' | 'scheduled'>('now');
   const [scheduleDatetime, setScheduleDatetime] = useState<string>(() => {
     const d = new Date(Date.now() + 10 * 60 * 1000);
@@ -304,6 +373,15 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
         : [...DEFAULT_WA_INVITE_TEMPLATES]
     );
   }, [config.waInviteTemplates]);
+
+  useEffect(() => {
+    if (!showSendConfirmModal || sendMode !== 'now') return;
+    setConfirmClockMs(Date.now());
+    const timer = window.setInterval(() => {
+      setConfirmClockMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [showSendConfirmModal, sendMode]);
 
   // Peta Status Bayar untuk bulan terpilih (O(N+M) menggunakan Map)
   const donorStatusMap = useMemo(() => {
@@ -1215,6 +1293,152 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     }
   };
 
+  const parseManualDelaySeconds = (
+    raw: string,
+    unit: 'minutes' | 'seconds'
+  ): number | null => {
+    const normalized = raw.replace(',', '.').trim();
+    if (!normalized) return null;
+    const num = Number(normalized);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const sec = unit === 'minutes' ? Math.round(num * 60) : Math.round(num);
+    return Math.max(1, Math.min(MAX_DELAY_SECONDS, sec));
+  };
+
+  const handleSelectDelayPresetMinutes = (minutes: number) => {
+    const sec = minutes * 60;
+    setDelaySeconds(sec);
+    setDelayInputUnit('minutes');
+    setDelayInputRaw(String(minutes));
+    setPendingShortDelay(null);
+  };
+
+  const handleDelayInputChange = (rawVal: string) => {
+    setDelayInputRaw(rawVal);
+    const parsed = parseManualDelaySeconds(rawVal, delayInputUnit);
+    if (parsed !== null && parsed >= MIN_PRESET_DELAY_SECONDS) {
+      setDelaySeconds(parsed);
+    }
+  };
+
+  const handleCommitManualDelay = () => {
+    const parsed = parseManualDelaySeconds(delayInputRaw, delayInputUnit);
+    if (parsed === null) {
+      setDelayInputRaw(formatDelayInputFromSeconds(delaySeconds, delayInputUnit));
+      return;
+    }
+    if (parsed < MIN_PRESET_DELAY_SECONDS) {
+      if (parsed !== delaySeconds) {
+        setPendingShortDelay({ seconds: parsed, unit: delayInputUnit });
+      }
+      return;
+    }
+    setDelaySeconds(parsed);
+    setDelayInputRaw(formatDelayInputFromSeconds(parsed, delayInputUnit));
+  };
+
+  const handleDelayUnitChange = (nextUnit: 'minutes' | 'seconds') => {
+    setDelayInputUnit(nextUnit);
+    setDelayInputRaw(formatDelayInputFromSeconds(delaySeconds, nextUnit));
+  };
+
+  const handleConfirmShortDelay = () => {
+    if (!pendingShortDelay) return;
+    setDelaySeconds(pendingShortDelay.seconds);
+    setDelayInputUnit(pendingShortDelay.unit);
+    setDelayInputRaw(
+      formatDelayInputFromSeconds(pendingShortDelay.seconds, pendingShortDelay.unit)
+    );
+    setPendingShortDelay(null);
+  };
+
+  const handleCancelShortDelayToSafe = () => {
+    setDelaySeconds(MIN_PRESET_DELAY_SECONDS);
+    setDelayInputUnit('minutes');
+    setDelayInputRaw('1');
+    setPendingShortDelay(null);
+  };
+
+  const resolveActiveDelaySeconds = (): number => {
+    const parsed = parseManualDelaySeconds(delayInputRaw, delayInputUnit);
+    if (parsed !== null) {
+      return parsed;
+    }
+    return Math.max(1, Math.min(MAX_DELAY_SECONDS, Math.round(delaySeconds || 60)));
+  };
+
+  const broadcastSchedulePreview = useMemo(() => {
+    const activeDelaySec = resolveActiveDelaySeconds();
+    const totalRecipients = allSelectedRecipients.length;
+    const totalDurationSec = totalRecipients > 1 ? (totalRecipients - 1) * activeDelaySec : 0;
+    const startDt =
+      sendMode === 'scheduled'
+        ? (() => {
+            const parsed = new Date(scheduleDatetime);
+            return Number.isNaN(parsed.getTime()) ? new Date(confirmClockMs) : parsed;
+          })()
+        : new Date(confirmClockMs);
+    const endDt = new Date(startDt.getTime() + totalDurationSec * 1000);
+    return {
+      activeDelaySec,
+      isShortDelay: activeDelaySec < MIN_PRESET_DELAY_SECONDS,
+      totalRecipients,
+      totalDurationSec,
+      startDt,
+      endDt,
+    };
+  }, [
+    allSelectedRecipients.length,
+    delaySeconds,
+    delayInputRaw,
+    delayInputUnit,
+    sendMode,
+    scheduleDatetime,
+    confirmClockMs,
+  ]);
+
+  const handleRequestStartBroadcast = () => {
+    if (allSelectedRecipients.length === 0) {
+      onNotify(
+        'error',
+        'Pilih minimal 1 donatur atau tambahkan minimal 1 nomor WA target terlebih dahulu.'
+      );
+      return;
+    }
+
+    if (mediaMode === 'flyer' && !uploadedFlyer?.directImageUrl) {
+      onNotify(
+        'error',
+        'Flyer belum diunggah',
+        'Unggah gambar flyer terlebih dahulu atau pilih Tanpa Gambar.'
+      );
+      return;
+    }
+
+    if (sendMode === 'scheduled') {
+      const startDt = new Date(scheduleDatetime);
+      if (Number.isNaN(startDt.getTime())) {
+        onNotify('error', 'Tanggal & jam jadwal kirim tidak valid.');
+        return;
+      }
+    } else if (connectionStatus !== 'connected') {
+      onNotify(
+        'error',
+        'Sinkronisasi server belum aktif',
+        'Kirim otomatis via broadcast membutuhkan koneksi layanan aktif. Anda tetap bisa memakai tombol Salin Teks atau Buka wa.me.'
+      );
+      return;
+    }
+
+    const activeDelay = resolveActiveDelaySeconds();
+    setDelaySeconds(activeDelay);
+    setDelayInputRaw(formatDelayInputFromSeconds(activeDelay, delayInputUnit));
+    setPendingShortDelay(null);
+    setAckShortDelayInSendModal(false);
+    setConfirmClockMs(Date.now());
+    setShowSendConfirmModal(true);
+  };
+
   // Opsi 1: Kirim Otomatis via Broadcast (Live dengan jeda/delay atau Terjadwal di Server)
   const handleStartBroadcast = async () => {
     if (allSelectedRecipients.length === 0) {
@@ -1231,7 +1455,10 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     const mediaCaption =
       mediaMode === 'flyer' && flyerCaption.trim() ? flyerCaption.trim() : undefined;
     const jenisPesan = getJenisLabel();
-    const safeDelay = Math.max(1, Math.min(600, Math.round(delaySeconds || 10)));
+    const safeDelay = Math.max(
+      1,
+      Math.min(MAX_DELAY_SECONDS, Math.round(resolveActiveDelaySeconds()))
+    );
 
     if (sendMode === 'scheduled') {
       const startDt = new Date(scheduleDatetime);
@@ -2866,39 +3093,92 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
 
           {/* Pengaturan Jeda / Delay & Mode Jadwal */}
           <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                  Jeda Antar Pesan (Detik)
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Jeda Antar Pesan
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    max={600}
-                    value={delaySeconds}
-                    onChange={(e) => setDelaySeconds(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-24 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                  />
-                  <div className="flex flex-wrap gap-1">
-                    {DELAY_PRESETS.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => setDelaySeconds(s)}
-                        className={`rounded-lg px-2 py-1 text-[11px] font-semibold tabular-nums cursor-pointer ${
-                          delaySeconds === s
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        {s}d
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  Aktif: {formatDelayHuman(broadcastSchedulePreview.activeDelaySec)}
+                </span>
               </div>
 
+              <div className="flex flex-wrap gap-1.5">
+                {DELAY_PRESET_MINUTES.map((mins) => {
+                  const presetSec = mins * 60;
+                  const active = broadcastSchedulePreview.activeDelaySec === presetSec;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => handleSelectDelayPresetMinutes(mins)}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-emerald-300'
+                      }`}
+                    >
+                      {mins} mnt
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Isi manual:
+                </span>
+                <input
+                  type="number"
+                  min={delayInputUnit === 'minutes' ? 0.1 : 1}
+                  max={delayInputUnit === 'minutes' ? 1440 : MAX_DELAY_SECONDS}
+                  step="any"
+                  aria-label="Jeda antar pesan manual"
+                  value={delayInputRaw}
+                  onChange={(e) => handleDelayInputChange(e.target.value)}
+                  onBlur={handleCommitManualDelay}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCommitManualDelay();
+                    }
+                  }}
+                  className="w-24 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+                <div className="inline-flex rounded-xl bg-slate-200/70 dark:bg-slate-900/70 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleDelayUnitChange('minutes')}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                      delayInputUnit === 'minutes'
+                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Menit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelayUnitChange('seconds')}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                      delayInputUnit === 'seconds'
+                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Detik
+                  </button>
+                </div>
+                {broadcastSchedulePreview.isShortDelay && (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    <span>Di bawah 1 menit (perlu konfirmasi)</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
               <div>
                 <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                   Waktu Pengiriman Broadcast
@@ -2928,23 +3208,52 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                   </button>
                 </div>
               </div>
+
+              {sendMode === 'scheduled' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                    Mulai Kirim pada Tanggal &amp; Jam
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={scheduleDatetime}
+                    onChange={(e) => setScheduleDatetime(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-col justify-end">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed safe-wrap">
+                    Pesan dikirim bertahap dari browser dengan jeda{' '}
+                    <strong className="text-slate-700 dark:text-slate-200">
+                      {formatDelayHuman(broadcastSchedulePreview.activeDelaySec)}
+                    </strong>
+                    . Untuk jeda panjang, mode <strong>Terjadwal</strong> lebih praktis.
+                  </p>
+                </div>
+              )}
             </div>
 
-            {sendMode === 'scheduled' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Mulai Kirim pada Tanggal &amp; Jam
-                </label>
-                <input
-                  type="datetime-local"
-                  value={scheduleDatetime}
-                  onChange={(e) => setScheduleDatetime(e.target.value)}
-                  className="w-full sm:w-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
-                  Setiap penerima otomatis dijadwalkan bertahap dengan jeda{' '}
-                  <strong>{delaySeconds} detik</strong> dan diproses otomatis oleh pemicu server.
-                </p>
+            {allSelectedRecipients.length > 0 && (
+              <div className="rounded-xl border border-emerald-200/75 dark:border-emerald-800/70 bg-white/85 dark:bg-slate-900/65 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                <span className="text-slate-600 dark:text-slate-300">
+                  Estimasi:{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {allSelectedRecipients.length.toLocaleString('id-ID')} penerima
+                  </strong>{' '}
+                  · Jeda{' '}
+                  <strong className="text-emerald-700 dark:text-emerald-300">
+                    {formatDelayHuman(broadcastSchedulePreview.activeDelaySec)}
+                  </strong>
+                </span>
+                <span className="text-slate-600 dark:text-slate-300">
+                  Total durasi{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {broadcastSchedulePreview.totalDurationSec > 0
+                      ? `±${formatDelayHuman(broadcastSchedulePreview.totalDurationSec)}`
+                      : 'Langsung selesai'}
+                  </strong>
+                </span>
               </div>
             )}
           </div>
@@ -2992,7 +3301,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                 <button
                   type="button"
                   disabled={isScheduling || allSelectedRecipients.length === 0}
-                  onClick={() => void handleStartBroadcast()}
+                  onClick={handleRequestStartBroadcast}
                   className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 px-4 py-3 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-45 transition-all cursor-pointer"
                 >
                   {isScheduling ? (
@@ -3072,7 +3381,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                 </span>
                 {liveProgress.countdownSec > 0 && (
                   <span className="tabular-nums text-teal-700 dark:text-teal-300 shrink-0">
-                    Jeda {liveProgress.countdownSec}d...
+                    Jeda {formatCountdownClock(liveProgress.countdownSec)}...
                   </span>
                 )}
               </div>
@@ -3302,6 +3611,264 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
           />
         )}
       </section>
+
+      {/* Modal Konfirmasi Jeda Manual Di Bawah 1 Menit */}
+      {pendingShortDelay && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="short-delay-confirm-title"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-amber-200 dark:border-amber-800/80 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3
+                    id="short-delay-confirm-title"
+                    className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    Konfirmasi Jeda Pesan Singkat
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
+                    Jeda manual yang Anda masukkan adalah{' '}
+                    <strong className="text-amber-700 dark:text-amber-300 tabular-nums">
+                      {formatDelayHuman(pendingShortDelay.seconds)}
+                    </strong>
+                    , lebih singkat dari pilihan minimum yang disarankan (<strong>1 menit</strong>).
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-amber-200/80 dark:border-amber-800/70 bg-amber-50/75 dark:bg-amber-950/35 px-3.5 py-2.5 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed safe-wrap">
+                Pengiriman WhatsApp dengan jeda terlalu rapat berisiko terkena pembatasan atau
+                pemblokiran nomor oleh WhatsApp. Apakah Anda yakin ingin tetap memakai jeda ini?
+              </div>
+
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCancelShortDelayToSafe}
+                  className="inline-flex items-center justify-center rounded-xl border border-emerald-200 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-4 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                >
+                  Gunakan 1 Menit (Aman)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmShortDelay}
+                  className="inline-flex items-center justify-center rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                >
+                  Ya, Tetap {formatDelayHuman(pendingShortDelay.seconds)}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Sebelum Kirim / Jadwalkan Broadcast */}
+      {showSendConfirmModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="send-broadcast-confirm-title"
+        >
+          <div className="w-full max-w-lg rounded-3xl border border-slate-200/85 dark:border-slate-700/85 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between gap-3 bg-slate-50/80 dark:bg-slate-800/60">
+              <div className="min-w-0">
+                <h3
+                  id="send-broadcast-confirm-title"
+                  className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  Konfirmasi Pengiriman Broadcast
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Periksa rincian pengiriman di bawah ini sebelum melanjutkan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSendConfirmModal(false)}
+                aria-label="Tutup konfirmasi"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto clean-scroll">
+              {/* Ringkasan Utama 4 Kartu */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/75 dark:bg-slate-800/50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Jumlah Penerima
+                  </p>
+                  <p className="mt-0.5 text-base font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {broadcastSchedulePreview.totalRecipients.toLocaleString('id-ID')} pesan
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {selectedDonors.length} donatur · {selectedManualTargets.length} manual
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/75 dark:bg-slate-800/50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Jeda Antar Pesan
+                  </p>
+                  <p
+                    className={`mt-0.5 text-base font-bold tabular-nums ${
+                      broadcastSchedulePreview.isShortDelay
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {formatDelayHuman(broadcastSchedulePreview.activeDelaySec)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    Total durasi:{' '}
+                    {broadcastSchedulePreview.totalDurationSec > 0
+                      ? `±${formatDelayHuman(broadcastSchedulePreview.totalDurationSec)}`
+                      : 'Langsung selesai'}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/55 dark:bg-emerald-950/30 p-3">
+                  <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+                    Mulai Kirim
+                  </p>
+                  <p className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    Jam {formatClockOnly(broadcastSchedulePreview.startDt)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-slate-600 dark:text-slate-300 tabular-nums">
+                    {formatDateShortIndo(broadcastSchedulePreview.startDt)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-sky-50/55 dark:bg-sky-950/30 p-3">
+                  <p className="text-[11px] font-medium text-sky-800 dark:text-sky-300">
+                    Target Selesai
+                  </p>
+                  <p className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    Jam {formatClockOnly(broadcastSchedulePreview.endDt)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-slate-600 dark:text-slate-300 tabular-nums">
+                    {formatDateShortIndo(broadcastSchedulePreview.endDt)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Detail Tambahan */}
+              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-950/40 px-3.5 py-2.5 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Mode Pengiriman</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    {sendMode === 'scheduled'
+                      ? 'Terjadwal (Antrean Server)'
+                      : 'Kirim Sekarang (Live)'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Jenis Pesan</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    {getJenisLabel()}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Lampiran Gambar</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    {mediaMode === 'flyer' && uploadedFlyer
+                      ? `Flyer (${uploadedFlyer.fileName})`
+                      : mediaMode === 'qris' && config.qrisUrl
+                      ? 'Gambar QRIS'
+                      : 'Tanpa Gambar'}
+                  </span>
+                </div>
+                {sendMode === 'now' && alsoSendEmail && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400">Notifikasi Email</span>
+                    <span className="font-semibold text-sky-700 dark:text-sky-300">
+                      Aktif (untuk donatur ber-email)
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Peringatan Khusus Jeda Singkat (< 1 Menit) */}
+              {broadcastSchedulePreview.isShortDelay && (
+                <div className="rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/45 p-3.5 space-y-2.5">
+                  <div className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <p className="leading-relaxed safe-wrap">
+                      <strong>Peringatan Jeda Singkat:</strong> Anda menggunakan jeda manual{' '}
+                      <strong>{formatDelayHuman(broadcastSchedulePreview.activeDelaySec)}</strong>{' '}
+                      (kurang dari opsi minimum <strong>1 menit</strong>). Pengiriman terlalu cepat
+                      berisiko terkena pembatasan WhatsApp.
+                    </p>
+                  </div>
+                  <label className="flex items-start gap-2 text-[11px] font-semibold text-amber-950 dark:text-amber-100 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={ackShortDelayInSendModal}
+                      onChange={(e) => setAckShortDelayInSendModal(e.target.checked)}
+                      className="mt-0.5 rounded accent-amber-600 cursor-pointer"
+                    />
+                    <span>
+                      Saya memahami risikonya dan tetap ingin mengirim dengan jeda{' '}
+                      {formatDelayHuman(broadcastSchedulePreview.activeDelaySec)}.
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {/* Info Mode Live / Terjadwal */}
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed safe-wrap">
+                {sendMode === 'scheduled'
+                  ? 'Semua pesan akan dimasukkan ke Sheet Antrean_Pesan dan diproses otomatis oleh pemicu server sesuai jadwal masing-masing (tab browser boleh ditutup).'
+                  : broadcastSchedulePreview.totalDurationSec >= 900
+                  ? 'Catatan: Estimasi durasi cukup panjang. Pada mode Kirim Sekarang, tab browser harus tetap terbuka sampai selesai. Jika ingin tutup browser, batalkan lalu pilih mode Terjadwal.'
+                  : 'Pada mode Kirim Sekarang, pastikan tab browser tetap terbuka selama proses pengiriman berlangsung.'}
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200/70 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/45 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSendConfirmModal(false)}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isScheduling ||
+                  (broadcastSchedulePreview.isShortDelay && !ackShortDelayInSendModal)
+                }
+                onClick={() => {
+                  setShowSendConfirmModal(false);
+                  void handleStartBroadcast();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-45 cursor-pointer"
+              >
+                {sendMode === 'scheduled' ? (
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Send className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>
+                  {sendMode === 'scheduled'
+                    ? `Ya, Jadwalkan (${broadcastSchedulePreview.totalRecipients.toLocaleString('id-ID')})`
+                    : `Ya, Mulai Kirim (${broadcastSchedulePreview.totalRecipients.toLocaleString('id-ID')})`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

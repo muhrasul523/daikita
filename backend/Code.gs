@@ -101,6 +101,77 @@ const BULAN_INDO_SERVER = [
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
 ];
 
+const VALID_REPORT_TYPES_SERVER = [
+  'ringkasan_utama',
+  'dana_masuk',
+  'pertambahan_donatur',
+  'komitmen_nominal',
+  'sebaran_wilayah'
+];
+
+const REPORT_TITLES_SERVER = {
+  ringkasan_utama: 'Laporan Ringkasan Utama DAIKITA',
+  dana_masuk: 'Rekap Dana Masuk Valid DAIKITA',
+  pertambahan_donatur: 'Rekap Pertambahan Donatur Tetap',
+  komitmen_nominal: 'Rekap Komitmen Nominal Donatur',
+  sebaran_wilayah: 'Rekap Sebaran Wilayah Donatur'
+};
+
+const DEFAULT_REPORT_TEMPLATES_SERVER = {
+  ringkasan_utama:
+    '*{judul}*\n*{lembaga}*\nPeriode: {periode} | {waktu_cetak}\n\n' +
+    '*Capaian Hari Ini ({tanggal_hari_ini})*\n' +
+    '• Dana Masuk Valid: *{dana_valid_hari_ini}* ({trx_hari_ini} trx)\n' +
+    '• Donatur Tetap Baru: *+{donatur_baru_hari_ini} donatur*\n\n' +
+    '*Rekap Bulan {periode}*\n' +
+    '• Dana Masuk Valid: *{total_valid_bulan}* ({jumlah_trx_bulan} trx)\n' +
+    '  - Donatur Tetap: {valid_tetap_bulan}\n' +
+    '  - Tambahan/Umum: {valid_tambahan_bulan}\n' +
+    '• Menunggu Verifikasi: {pending_bulan}\n' +
+    '• Donatur Aktif: *{donatur_aktif}* / {total_donatur} (+{donatur_baru_bulan} baru)\n' +
+    '• Potensi Komitmen: {potensi_bulanan}/bln\n' +
+    '• Kepatuhan Bayar: *{kepatuhan_pct}* ({orang_berdonasi_bulan} donatur)\n\n' +
+    '*Akumulasi Seluruh Periode*\n' +
+    '• Total Dana Valid: *{total_valid_semua}* ({jumlah_trx_semua} trx)\n' +
+    '• Grup WA Donatur: {sudah_grup_wa} gabung · {belum_grup_wa} belum',
+  dana_masuk:
+    '*{judul}*\n*{lembaga}*\nFilter: {periode} | {waktu_cetak}\n\n' +
+    '• Dana Valid Hari Ini: *{dana_valid_hari_ini}* ({trx_hari_ini} trx)\n' +
+    '• Dana Valid Bulan Ini: *{total_valid_bulan}* ({jumlah_trx_bulan} trx)\n' +
+    '• Akumulasi Dana Valid: *{total_valid_semua}*\n\n' +
+    '*Rincian Dana Masuk Valid (Tgl Konfirmasi):*\n{rincian}',
+  pertambahan_donatur:
+    '*{judul}*\n*{lembaga}*\nFilter: {periode} | {waktu_cetak}\n\n' +
+    '• Donatur Baru Hari Ini: *+{donatur_baru_hari_ini}*\n' +
+    '• Donatur Baru Bulan Ini: *+{donatur_baru_bulan}*\n' +
+    '• Total Donatur Aktif: *{donatur_aktif}* / {total_donatur} terdaftar\n' +
+    '• Potensi Komitmen Aktif: *{potensi_bulanan}/bln*\n\n' +
+    '*Rincian Pertambahan Donatur:*\n{rincian}',
+  komitmen_nominal:
+    '*{judul}*\n*{lembaga}*\nFilter: {periode} | {waktu_cetak}\n\n' +
+    '• Total Donatur Aktif: *{donatur_aktif}* donatur\n' +
+    '• Total Potensi Bulanan: *{potensi_bulanan}/bln*\n\n' +
+    '*Sebaran Komitmen Nominal:*\n{rincian}',
+  sebaran_wilayah:
+    '*{judul}*\n*{lembaga}*\nFilter: {periode} | {waktu_cetak}\n\n' +
+    '• Total Donatur Tercatat: *{total_donatur}* ({donatur_aktif} aktif)\n\n' +
+    '*Rincian Sebaran Wilayah:*\n{rincian}'
+};
+
+const DEFAULT_AUTO_REPORT_CONFIG_SERVER = {
+  enabled: false,
+  hour: 21,
+  minute: 0,
+  days: ['everyday'],
+  reportType: 'ringkasan_utama',
+  sendMode: 'image_caption',
+  targetDestination: '',
+  targetLabel: 'Grup WA Admin Utama',
+  lastRunDate: '',
+  lastRunAt: '',
+  lastRunStatus: ''
+};
+
 // ==================== KONSTANTA SHEET & HEADER ====================
 const SHEET_NAMES = {
   DONATUR: 'Master_Donatur',
@@ -503,7 +574,21 @@ function scheduleOneTimeQueueTrigger_(delayMs) {
 }
 
 function processScheduledMessagesRecurring() {
-  return processScheduledMessages();
+  const sentQueue = processScheduledMessages();
+  try {
+    checkAndRunAutoReport_();
+  } catch (autoErr) {
+    Logger.log('Info cek rekap otomatis berkala: ' + (autoErr && autoErr.message ? autoErr.message : String(autoErr)));
+  }
+  return sentQueue;
+}
+
+/**
+ * Fungsi publik Apps Script: dapat dijalankan manual atau via trigger waktu khusus
+ * untuk mengeksekusi pengecekan & pengiriman rekap otomatis harian (default jam 21:00).
+ */
+function runScheduledAutoReport() {
+  return checkAndRunAutoReport_();
 }
 
 function processScheduledMessagesOneTime() {
@@ -753,6 +838,12 @@ function doPost(e) {
       return jsonResponse_(handleSendAdminGroupReport_(payload, auth.admin));
     }
 
+    if (action === 'runAutoReportNow') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleRunAutoReportNow_(payload, auth.admin));
+    }
+
     // Validasi hak akses SEBELUM mengambil lock tulis
     const adminOnlyActions = {
       verifikasiTransaksi: true,
@@ -766,7 +857,8 @@ function doPost(e) {
       processQueue: true,
       cancelScheduledMessage: true,
       uploadBroadcastFlyer: true,
-      saveInviteTemplates: true
+      saveInviteTemplates: true,
+      saveReportSettings: true
     };
 
     const superAdminOnlyActions = {
@@ -855,6 +947,9 @@ function doPost(e) {
       case 'saveInviteTemplates':
         result = handleSaveInviteTemplates_(payload);
         break;
+      case 'saveReportSettings':
+        result = handleSaveReportSettings_(payload);
+        break;
       default:
         return jsonResponse_({
           status: 'error',
@@ -883,8 +978,14 @@ function doPost(e) {
 function sanitizeLegacyBrandText_(val) {
   return String(val || '')
     .replace(/kafalah\s*da['’`]?i/gi, 'Dakwah Pelosok')
-    .replace(/\bDAIKITA\s*-\s*Dakwah Pelosok/gi, 'DAIKITA — Dakwah Pelosok')
-    .replace(/\s{2,}/g, ' ')
+    .replace(/penyaluran\s+kafalah/gi, 'penyaluran donasi')
+    .replace(/\bkafalah\b/gi, 'Dakwah Pelosok')
+    .replace(/\s*[-–—|•]?\s*wahdah\s+islamiyah\b/gi, '')
+    .replace(/\bwahdah\s+islamiyah\b/gi, 'DAIKITA')
+    .replace(/\s*[-–—|•]?\s*\bwahdah\b/gi, '')
+    .replace(/\bDAIKITA\s*[-–—]\s*Dakwah Pelosok/gi, 'DAIKITA — Dakwah Pelosok')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
     .trim();
 }
 
@@ -925,7 +1026,10 @@ function buildDefaultSettingsMap_() {
     emailSenderName: DEFAULT_EMAIL_SENDER_NAME,
     emailTemplateDaftar: JSON.stringify(DEFAULT_EMAIL_TEMPLATE_DAFTAR),
     emailTemplateReminder: JSON.stringify(DEFAULT_EMAIL_TEMPLATE_REMINDER),
-    emailTemplates: JSON.stringify([DEFAULT_EMAIL_TEMPLATE_DAFTAR, DEFAULT_EMAIL_TEMPLATE_REMINDER])
+    emailTemplates: JSON.stringify([DEFAULT_EMAIL_TEMPLATE_DAFTAR, DEFAULT_EMAIL_TEMPLATE_REMINDER]),
+    reportTemplates: JSON.stringify(DEFAULT_REPORT_TEMPLATES_SERVER),
+    reportTargets: JSON.stringify([]),
+    autoReportConfig: JSON.stringify(DEFAULT_AUTO_REPORT_CONFIG_SERVER)
   };
 }
 
@@ -1047,8 +1151,111 @@ function loadConfigObject_(ss) {
     emailSenderName: sanitizeLegacyBrandText_(effectiveEmailName) || DEFAULT_EMAIL_SENDER_NAME,
     emailTemplateDaftar: parsedEmailDaftar,
     emailTemplateReminder: parsedEmailReminder,
-    emailTemplates: [parsedEmailDaftar, parsedEmailReminder]
+    emailTemplates: [parsedEmailDaftar, parsedEmailReminder],
+    reportTemplates: parseReportTemplatesServer_(rawMap.reportTemplates),
+    reportTargets: parseReportTargetsServer_(rawMap.reportTargets),
+    autoReportConfig: parseAutoReportConfigServer_(rawMap.autoReportConfig)
   };
+}
+
+function parseReportTemplatesServer_(rawStr) {
+  let parsed = {};
+  if (rawStr) {
+    try {
+      const obj = typeof rawStr === 'string' ? JSON.parse(rawStr) : rawStr;
+      if (obj && typeof obj === 'object') parsed = obj;
+    } catch (e) {
+      parsed = {};
+    }
+  }
+  const out = {};
+  for (let i = 0; i < VALID_REPORT_TYPES_SERVER.length; i++) {
+    const key = VALID_REPORT_TYPES_SERVER[i];
+    const val = String(parsed[key] || '').trim();
+    out[key] = val || DEFAULT_REPORT_TEMPLATES_SERVER[key];
+  }
+  return out;
+}
+
+function parseReportTargetsServer_(rawStr) {
+  let list = [];
+  if (rawStr) {
+    try {
+      const parsed = typeof rawStr === 'string' ? JSON.parse(rawStr) : rawStr;
+      if (Array.isArray(parsed)) list = parsed;
+    } catch (e) {
+      list = [];
+    }
+  }
+  const out = [];
+  const seen = {};
+  for (let i = 0; i < list.length && out.length < 30; i++) {
+    const item = list[i];
+    if (!item) continue;
+    const dest = normalizeWaDestinationServer_(item.destination);
+    if (!dest.valid) continue;
+    const key = dest.destination.toLowerCase();
+    if (seen[key]) continue;
+    seen[key] = true;
+    out.push({
+      id: String(item.id || ('tgt-' + (i + 1))).trim().substring(0, 48),
+      label: sanitizeLegacyBrandText_(item.label || (dest.kind === 'group' ? 'Grup WA' : dest.destination)).substring(0, 80) || 'Tujuan WA',
+      destination: dest.destination,
+      kind: dest.kind
+    });
+  }
+  return out;
+}
+
+function parseAutoReportConfigServer_(rawStr) {
+  let parsed = {};
+  if (rawStr) {
+    try {
+      const obj = typeof rawStr === 'string' ? JSON.parse(rawStr) : rawStr;
+      if (obj && typeof obj === 'object') parsed = obj;
+    } catch (e) {
+      parsed = {};
+    }
+  }
+  const h = Number(parsed.hour);
+  const m = Number(parsed.minute);
+  const rt = String(parsed.reportType || '').trim();
+  const safeReportType = VALID_REPORT_TYPES_SERVER.indexOf(rt) !== -1 ? rt : DEFAULT_AUTO_REPORT_CONFIG_SERVER.reportType;
+  const rawDays = Array.isArray(parsed.days)
+    ? parsed.days.map(function (d) { return String(d).trim(); }).filter(function (d) {
+        return d === 'everyday' || ['0', '1', '2', '3', '4', '5', '6'].indexOf(d) !== -1;
+      })
+    : [];
+  const destCheck = normalizeWaDestinationServer_(parsed.targetDestination);
+  return {
+    enabled: Boolean(parsed.enabled),
+    hour: isFinite(h) && h >= 0 && h <= 23 ? Math.floor(h) : 21,
+    minute: isFinite(m) && m >= 0 && m <= 59 ? Math.floor(m) : 0,
+    days: rawDays.length > 0 ? rawDays : ['everyday'],
+    reportType: safeReportType,
+    sendMode: parsed.sendMode === 'text' ? 'text' : 'image_caption',
+    targetDestination: destCheck.valid ? destCheck.destination : '',
+    targetLabel: sanitizeLegacyBrandText_(parsed.targetLabel || 'Grup WA Admin Utama').substring(0, 80) || 'Grup WA Admin Utama',
+    lastRunDate: String(parsed.lastRunDate || '').trim().substring(0, 10),
+    lastRunAt: String(parsed.lastRunAt || '').trim().substring(0, 25),
+    lastRunStatus: String(parsed.lastRunStatus || '').trim().substring(0, 240)
+  };
+}
+
+function normalizeWaDestinationServer_(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { valid: false, destination: '', kind: 'group', error: 'Tujuan WhatsApp kosong.' };
+  if (trimmed.indexOf('@g.us') !== -1) {
+    if (!/^[0-9A-Za-z_-]{6,64}@g\.us$/.test(trimmed)) {
+      return { valid: false, destination: '', kind: 'group', error: 'Format ID Grup WA tidak valid (contoh: 120363xxxxx@g.us).' };
+    }
+    return { valid: true, destination: trimmed, kind: 'group' };
+  }
+  const waCheck = validateAndNormalizeWA_(trimmed);
+  if (!waCheck.valid) {
+    return { valid: false, destination: '', kind: 'individual', error: waCheck.error || 'Format nomor WA tujuan tidak valid.' };
+  }
+  return { valid: true, destination: waCheck.normalized, kind: 'individual' };
 }
 
 function handleSavePengaturan_(payload) {
@@ -1194,7 +1401,10 @@ function handleSavePengaturan_(payload) {
       ) || DEFAULT_EMAIL_SENDER_NAME,
     emailTemplateDaftar: JSON.stringify(emailDaftarInput),
     emailTemplateReminder: JSON.stringify(emailReminderInput),
-    emailTemplates: JSON.stringify([emailDaftarInput, emailReminderInput])
+    emailTemplates: JSON.stringify([emailDaftarInput, emailReminderInput]),
+    reportTemplates: JSON.stringify(current.reportTemplates || DEFAULT_REPORT_TEMPLATES_SERVER),
+    reportTargets: JSON.stringify(current.reportTargets || []),
+    autoReportConfig: JSON.stringify(current.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER)
   };
 
   writeSettingsMap_(sheet, updatedMap);
@@ -2833,7 +3043,14 @@ function sendDonorNotifications_(donatur, config, options) {
   return result;
 }
 
-function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption) {
+function trimCaptionSafe_(text, maxLen) {
+  const s = String(text || '').trim();
+  const limit = Number(maxLen) || 1000;
+  if (s.length <= limit) return s;
+  return s.substring(0, Math.max(0, limit - 3)).trim() + '...';
+}
+
+function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption, singleMessageOnly) {
   try {
     let endpoint = String(config.waEndpointUrl || DEFAULT_WA_ENDPOINT).trim();
     const apiKey = String(config.waApiKey || '').trim();
@@ -2858,10 +3075,11 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption)
         (extractDriveFileIdServer_(mediaUrl) &&
           extractDriveFileIdServer_(mediaUrl) === extractDriveFileIdServer_(config.qrisUrl)))
     );
-    const mediaLabel = isQrisMedia ? 'gambar QRIS' : 'gambar flyer/media';
+    const mediaLabel = isQrisMedia ? 'gambar QRIS' : 'gambar grafik/media';
 
-    // Mode 1: Jika ada gambar (QRIS/Flyer) dan panjang teks <= 950 karakter, kirim sekaligus sebagai gambar + caption
-    if (hasMedia && messageText.length <= 950) {
+    // Mode 1: Kirim sekaligus 1 pesan (gambar + caption penuh tanpa dipisah)
+    if (hasMedia && (singleMessageOnly || String(messageText || '').length <= 3800)) {
+      const fullCap = trimCaptionSafe_(messageText, 3800);
       for (let i = 0; i < imageCandidates.length; i++) {
         const imagePayload = {
           recipient_type: 'individual',
@@ -2869,7 +3087,7 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption)
           type: 'image',
           image: {
             link: imageCandidates[i],
-            caption: messageText
+            caption: fullCap
           }
         };
         const imgResp = UrlFetchApp.fetch(endpoint, {
@@ -2884,10 +3102,64 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption)
           return {
             attempted: true,
             ok: true,
-            detail: 'Pesan WA + ' + mediaLabel + ' terkirim (HTTP ' + imgCode + ').'
+            detail: 'Pesan WA + ' + mediaLabel + ' terkirim dalam 1 pesan (HTTP ' + imgCode + ').'
           };
         }
+        // Jika ditolak karena panjang caption > 1024 karakter, coba ulang sekali dengan caption 1000 karakter
+        if (imgCode >= 400 && imgCode < 500 && fullCap.length > 1000) {
+          const compactResp = UrlFetchApp.fetch(endpoint, {
+            method: 'post',
+            contentType: 'application/json',
+            headers: headers,
+            payload: JSON.stringify({
+              recipient_type: 'individual',
+              to: cleanTo,
+              type: 'image',
+              image: {
+                link: imageCandidates[i],
+                caption: trimCaptionSafe_(fullCap, 1000)
+              }
+            }),
+            muteHttpExceptions: true
+          });
+          const compactCode = compactResp.getResponseCode();
+          if (compactCode >= 200 && compactCode < 300) {
+            return {
+              attempted: true,
+              ok: true,
+              detail: 'Pesan WA + ' + mediaLabel + ' terkirim dalam 1 pesan (caption disesuaikan, HTTP ' + compactCode + ').'
+            };
+          }
+        }
         Logger.log('Percobaan ' + mediaLabel + ' #' + (i + 1) + ' HTTP ' + imgCode + ': ' + imgResp.getContentText().substring(0, 140));
+      }
+      if (singleMessageOnly) {
+        // Fallback 1 pesan teks saja bila semua tautan gambar gagal diambil gateway (TIDAK mengirim 2 pesan terpisah)
+        const fbResp = UrlFetchApp.fetch(endpoint, {
+          method: 'post',
+          contentType: 'application/json',
+          headers: headers,
+          payload: JSON.stringify({
+            recipient_type: 'individual',
+            to: cleanTo,
+            type: 'text',
+            text: { body: messageText }
+          }),
+          muteHttpExceptions: true
+        });
+        const fbCode = fbResp.getResponseCode();
+        if (fbCode >= 200 && fbCode < 300) {
+          return {
+            attempted: true,
+            ok: true,
+            detail: 'Pesan WA teks terkirim (HTTP ' + fbCode + '); gambar belum berhasil dimuat gateway.'
+          };
+        }
+        return {
+          attempted: true,
+          ok: false,
+          detail: 'Gagal kirim WA (HTTP ' + fbCode + '): ' + fbResp.getContentText().substring(0, 140)
+        };
       }
     }
 
@@ -2988,11 +3260,11 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption)
   }
 }
 
-function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, shortCaption) {
+function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl) {
   try {
     const cleanGroupId = String(groupId || '').trim();
     if (!cleanGroupId) {
-      return { attempted: false, ok: false, detail: 'ID Grup WA Admin belum diisi.' };
+      return { attempted: false, ok: false, detail: 'ID Grup WA belum diisi.' };
     }
     if (!config.waApiKey) {
       return { attempted: false, ok: false, detail: 'API Key nomor WA belum diisi.' };
@@ -3013,8 +3285,10 @@ function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, shortCapt
     const imageCandidates = buildDirectImageCandidatesServer_(mediaUrl);
     const hasMedia = imageCandidates.length > 0;
 
-    // Mode 1: Jika ada grafik/gambar dan teks <= 950 karakter, kirim 1 pesan gambar + caption lengkap
-    if (hasMedia && String(messageText || '').length <= 950) {
+    // WAJIB SEKALI KIRIM (1 pesan saja): jika ada grafik/gambar, kirim langsung type='image' + caption penuh
+    if (hasMedia) {
+      const fullCap = trimCaptionSafe_(messageText, 3800);
+      let lastImgErr = '';
       for (let i = 0; i < imageCandidates.length; i++) {
         const imagePayload = {
           recipient_type: 'group',
@@ -3022,7 +3296,7 @@ function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, shortCapt
           type: 'image',
           image: {
             link: imageCandidates[i],
-            caption: messageText
+            caption: fullCap
           }
         };
         const imgResp = UrlFetchApp.fetch(endpoint, {
@@ -3037,14 +3311,68 @@ function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, shortCapt
           return {
             attempted: true,
             ok: true,
-            detail: 'Notifikasi + grafik ke Grup WA Admin terkirim (HTTP ' + imgCode + ').'
+            detail: 'Notifikasi grafik + caption terkirim ke Grup WA dalam 1 pesan (HTTP ' + imgCode + ').'
           };
         }
-        Logger.log('Percobaan gambar Grup Admin #' + (i + 1) + ' HTTP ' + imgCode + ': ' + imgResp.getContentText().substring(0, 140));
+        // Jika gateway menolak karena batas caption 1024 char, coba ulang 1x dengan caption 1000 char
+        if (imgCode >= 400 && imgCode < 500 && fullCap.length > 1000) {
+          const compactResp = UrlFetchApp.fetch(endpoint, {
+            method: 'post',
+            contentType: 'application/json',
+            headers: headers,
+            payload: JSON.stringify({
+              recipient_type: 'group',
+              to: cleanGroupId,
+              type: 'image',
+              image: {
+                link: imageCandidates[i],
+                caption: trimCaptionSafe_(fullCap, 1000)
+              }
+            }),
+            muteHttpExceptions: true
+          });
+          const compactCode = compactResp.getResponseCode();
+          if (compactCode >= 200 && compactCode < 300) {
+            return {
+              attempted: true,
+              ok: true,
+              detail: 'Notifikasi grafik + caption terkirim ke Grup WA dalam 1 pesan (caption disesuaikan, HTTP ' + compactCode + ').'
+            };
+          }
+        }
+        lastImgErr = 'HTTP ' + imgCode + ': ' + imgResp.getContentText().substring(0, 120);
+        Logger.log('Percobaan gambar Grup WA #' + (i + 1) + ' ' + lastImgErr);
       }
+
+      // Fallback HANYA jika semua gambar gagal diambil gateway: kirim 1 pesan teks (tidak pernah 2 pesan)
+      const fbResp = UrlFetchApp.fetch(endpoint, {
+        method: 'post',
+        contentType: 'application/json',
+        headers: headers,
+        payload: JSON.stringify({
+          recipient_type: 'group',
+          to: cleanGroupId,
+          type: 'text',
+          text: { body: messageText }
+        }),
+        muteHttpExceptions: true
+      });
+      const fbCode = fbResp.getResponseCode();
+      if (fbCode >= 200 && fbCode < 300) {
+        return {
+          attempted: true,
+          ok: true,
+          detail: 'Teks terkirim ke Grup WA (HTTP ' + fbCode + '), namun gambar grafik gagal dimuat gateway (' + lastImgErr + ').'
+        };
+      }
+      return {
+        attempted: true,
+        ok: false,
+        detail: 'Gagal kirim ke Grup WA (HTTP ' + fbCode + '): ' + fbResp.getContentText().substring(0, 140)
+      };
     }
 
-    // Mode 2: Kirim pesan teks terlebih dahulu
+    // Mode teks saja (tanpa gambar): 1 pesan teks
     const bodyPayload = {
       recipient_type: 'group',
       to: cleanGroupId,
@@ -3072,47 +3400,10 @@ function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, shortCapt
     }
 
     if (code >= 200 && code < 300) {
-      if (hasMedia) {
-        let imgSent = false;
-        const captionToUse = String(shortCaption || ('Grafik Laporan — ' + (config.namaLembaga || NAMA_LEMBAGA))).substring(0, 950);
-        for (let j = 0; j < imageCandidates.length; j++) {
-          try {
-            const gResp = UrlFetchApp.fetch(endpoint, {
-              method: 'post',
-              contentType: 'application/json',
-              headers: headers,
-              payload: JSON.stringify({
-                recipient_type: 'group',
-                to: cleanGroupId,
-                type: 'image',
-                image: {
-                  link: imageCandidates[j],
-                  caption: captionToUse
-                }
-              }),
-              muteHttpExceptions: true
-            });
-            if (gResp.getResponseCode() >= 200 && gResp.getResponseCode() < 300) {
-              imgSent = true;
-              break;
-            }
-          } catch (gErr) {
-            Logger.log('Info kirim gambar grafik Grup Admin terpisah: ' + gErr);
-          }
-        }
-        return {
-          attempted: true,
-          ok: true,
-          detail: imgSent
-            ? 'Notifikasi teks + gambar grafik terkirim ke Grup WA Admin (HTTP ' + code + ').'
-            : 'Notifikasi teks terkirim ke Grup WA Admin (HTTP ' + code + '), namun gambar grafik belum berhasil dimuat gateway.'
-        };
-      }
-
       return {
         attempted: true,
         ok: true,
-        detail: 'Notifikasi ke Grup WA Admin terkirim (HTTP ' + code + ').'
+        detail: 'Notifikasi teks ke Grup WA terkirim (HTTP ' + code + ').'
       };
     }
 
@@ -3122,15 +3413,26 @@ function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, shortCapt
     return {
       attempted: true,
       ok: false,
-      detail: 'Gagal kirim ke Grup WA Admin: ' + errMsg
+      detail: 'Gagal kirim ke Grup WA: ' + errMsg
     };
   } catch (err) {
     return {
       attempted: true,
       ok: false,
-      detail: 'Kendala kirim ke Grup WA Admin: ' + (err && err.message ? err.message : String(err))
+      detail: 'Kendala kirim ke Grup WA: ' + (err && err.message ? err.message : String(err))
     };
   }
+}
+
+function sendWaToTarget_(destination, messageText, config, mediaUrl) {
+  const destCheck = normalizeWaDestinationServer_(destination);
+  if (!destCheck.valid) {
+    return { attempted: false, ok: false, detail: destCheck.error || 'Tujuan WhatsApp tidak valid.' };
+  }
+  if (destCheck.kind === 'group') {
+    return sendWaGroupViaRechat_(destCheck.destination, messageText, config, mediaUrl);
+  }
+  return sendWaViaRechat_(destCheck.destination, messageText, config, mediaUrl, '', true);
 }
 
 function handleSendAdminGroupReport_(payload, adminUser) {
@@ -3157,12 +3459,18 @@ function handleSendAdminGroupReport_(payload, adminUser) {
     return { status: 'error', message: 'Panjang teks laporan melebihi batas maksimal 8.000 karakter.' };
   }
 
-  if (!config.adminWaGroupId) {
+  const rawTarget = String(payload.targetDestination || '').trim() || String(config.adminWaGroupId || '').trim();
+  const targetCheck = normalizeWaDestinationServer_(rawTarget);
+  if (!targetCheck.valid) {
     return {
       status: 'error',
-      message: 'ID Grup WA Admin belum diatur. Minta Super Admin mengisi ID Grup WA Admin di menu Pengaturan.'
+      message: rawTarget
+        ? targetCheck.error
+        : 'Tujuan WA belum diatur. Pilih grup/nomor tujuan atau isi ID Grup WA Admin di menu Pengaturan.'
     };
   }
+  const targetLabel = sanitizeLegacyBrandText_(payload.targetLabel || (targetCheck.kind === 'group' ? (config.adminWaGroupName || 'Grup WA') : targetCheck.destination)).substring(0, 90);
+
   if (!config.waApiKey) {
     return {
       status: 'error',
@@ -3170,15 +3478,103 @@ function handleSendAdminGroupReport_(payload, adminUser) {
     };
   }
 
+  const scheduleAtRaw = String(payload.scheduleAt || '').trim();
+  const hasImagePayload = Boolean(payload.imageBase64 && String(payload.imageBase64).trim());
+  const jenisKirim = hasImagePayload ? 'Grafik + Caption' : 'Teks Saja';
+  const senderLabel = adminUser && adminUser.nama ? adminUser.nama : 'Admin';
+
+  // MODE TERJADWAL: masukkan ke sheet Antrean_Pesan untuk dikirim otomatis pada jam pilihan
+  if (scheduleAtRaw) {
+    const normalizedSchedule = normalizeScheduledTimestampServer_(scheduleAtRaw);
+    if (!normalizedSchedule.valid) {
+      return { status: 'error', message: normalizedSchedule.error };
+    }
+
+    let mediaUrlSched = '';
+    if (hasImagePayload) {
+      try {
+        const ttlUntilSend = Math.max(
+          TEMP_WA_GRAPHIC_TTL_MS,
+          Math.min(30 * 24 * 60 * 60 * 1000, normalizedSchedule.targetMs - Date.now() + 15 * 60 * 1000)
+        );
+        const tempGraphic = createTempReportGraphicForWa_({
+          fileBase64: String(payload.imageBase64),
+          fileMimeType: String(payload.imageMimeType || 'image/png'),
+          fileName: String(payload.fileName || reportTitle || 'grafik_dashboard'),
+          ttlMs: ttlUntilSend
+        });
+        mediaUrlSched = tempGraphic.directImageUrl || '';
+      } catch (uploadErr) {
+        return {
+          status: 'error',
+          message: 'Gagal menyiapkan gambar grafik terjadwal: ' + (uploadErr && uploadErr.message ? uploadErr.message : String(uploadErr))
+        };
+      }
+    }
+
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) {
+      return { status: 'error', message: 'Server sibuk saat menjadwalkan rekap. Coba beberapa detik lagi.' };
+    }
+    try {
+      const queueSheet = ensureSheetWithHeaders_(ss, SHEET_NAMES.ANTREAN, HEADERS.Antrean_Pesan, {
+        textHeaders: ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'No_WA', 'Waktu_Terkirim']
+      });
+      const now = new Date();
+      const idAntrean = 'RKP-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' + String(Math.floor(100 + Math.random() * 900));
+      const jenisPesan = 'Rekap Terjadwal: ' + reportTitle.substring(0, 60);
+      const rowObj = {
+        ID_Antrean: idAntrean,
+        Waktu_Buat: formatTimestamp_(now),
+        Jadwal_Kirim: normalizedSchedule.formatted,
+        Jenis_Pesan: jenisPesan,
+        ID_Donatur: targetCheck.kind === 'group' ? 'GRUP_WA' : 'REKAP_WA',
+        Nama_Donatur: targetLabel,
+        No_WA: targetCheck.destination,
+        Isi_Pesan: messageText,
+        Media_Url: mediaUrlSched,
+        Status: 'Menunggu',
+        Keterangan_Hasil: 'Dijadwalkan oleh ' + senderLabel + ' (' + jenisKirim + ')',
+        Waktu_Terkirim: ''
+      };
+      appendRowByHeaderMap_(queueSheet, rowObj, HEADERS.Antrean_Pesan, ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'No_WA', 'Waktu_Terkirim']);
+      SpreadsheetApp.flush();
+      ensureRecurringQueueTrigger_();
+
+      return {
+        status: 'success',
+        message: 'Rekap berhasil dijadwalkan untuk ' + normalizedSchedule.formatted + ' WIB ke ' + targetLabel + '.',
+        data: {
+          ok: true,
+          scheduled: true,
+          detail: 'Rekap (' + jenisKirim + ') dijadwalkan pada ' + normalizedSchedule.formatted + ' WIB ke ' + targetLabel + '.',
+          antreanItem: {
+            idAntrean: idAntrean,
+            waktuBuat: rowObj.Waktu_Buat,
+            jadwalKirim: rowObj.Jadwal_Kirim,
+            jenisPesan: rowObj.Jenis_Pesan,
+            idDonatur: rowObj.ID_Donatur,
+            namaDonatur: rowObj.Nama_Donatur,
+            noWa: rowObj.No_WA,
+            isiPesan: rowObj.Isi_Pesan,
+            mediaUrl: rowObj.Media_Url,
+            status: 'Menunggu',
+            keteranganHasil: rowObj.Keterangan_Hasil,
+            waktuTerkirim: ''
+          }
+        }
+      };
+    } finally {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  }
+
+  // MODE KIRIM SEKARANG (1 pesan sekaligus: foto+caption atau teks saja)
   let mediaUrl = '';
   let tempFileId = '';
-  const hasImagePayload = Boolean(payload.imageBase64 && String(payload.imageBase64).trim());
-  const jenisKirim = hasImagePayload ? 'Chat + Grafik' : 'Chat';
-  const senderLabel = adminUser && adminUser.nama ? adminUser.nama : 'Admin';
 
   if (hasImagePayload) {
     try {
-      // File sementara khusus transit ke gateway WA (tidak diarsip permanen di Drive, otomatis terhapus dalam ~2 menit)
       const tempGraphic = createTempReportGraphicForWa_({
         fileBase64: String(payload.imageBase64),
         fileMimeType: String(payload.imageMimeType || 'image/png'),
@@ -3191,7 +3587,7 @@ function handleSendAdminGroupReport_(payload, adminUser) {
       logDashboardReportArchive_(ss, {
         title: reportTitle,
         jenisKirim: jenisKirim,
-        filterContext: filterContext,
+        filterContext: filterContext + (targetLabel ? ' | Tujuan: ' + targetLabel : ''),
         messageText: messageText,
         senderLabel: senderLabel,
         statusKirim: 'Gagal',
@@ -3199,39 +3595,37 @@ function handleSendAdminGroupReport_(payload, adminUser) {
       });
       return {
         status: 'error',
-        message: 'Gagal menyiapkan gambar grafik untuk dikirim ke Grup WA Admin: ' + uploadErrMsg
+        message: 'Gagal menyiapkan gambar grafik untuk dikirim ke WA: ' + uploadErrMsg
       };
     }
   }
 
-  const shortCaption = '*' + reportTitle + '*\n' + (config.namaLembaga || NAMA_LEMBAGA) + ' · Dikirim oleh ' + senderLabel;
-  const sendRes = sendWaGroupViaRechat_(config.adminWaGroupId, messageText, config, mediaUrl, shortCaption);
+  const sendRes = sendWaToTarget_(targetCheck.destination, messageText, config, mediaUrl);
 
   // Jika pengiriman gagal, segera hapus file sementara saat itu juga
   if (!sendRes.ok && tempFileId) {
     trashTempGraphicFileNow_(tempFileId);
   }
 
-  // Arsipkan data laporan (teks, judul, filter, waktu, pengirim, status) ke sheet Arsip_Laporan_Dashboard
   const archiveRes = logDashboardReportArchive_(ss, {
     title: reportTitle,
     jenisKirim: jenisKirim,
-    filterContext: filterContext,
+    filterContext: (filterContext || '-') + ' | Tujuan: ' + targetLabel,
     messageText: messageText,
     senderLabel: senderLabel,
     statusKirim: sendRes.ok ? 'Terkirim' : 'Gagal',
-    detail: sendRes.detail || (sendRes.ok ? 'Terkirim ke Grup WA Admin' : 'Gagal mengirim ke Grup WA Admin')
+    detail: sendRes.detail || (sendRes.ok ? 'Terkirim ke ' + targetLabel : 'Gagal mengirim ke ' + targetLabel)
   });
 
   if (!sendRes.ok) {
     return {
       status: 'error',
-      message: sendRes.detail || 'Gagal mengirim notifikasi ke Grup WA Admin.'
+      message: sendRes.detail || 'Gagal mengirim notifikasi laporan ke WhatsApp.'
     };
   }
 
   const finalDetail =
-    (sendRes.detail || 'Notifikasi berhasil dikirim ke Grup WA Admin.') +
+    (sendRes.detail || 'Notifikasi berhasil dikirim ke ' + targetLabel + '.') +
     (archiveRes && archiveRes.ok ? ' Data tercatat di sheet ' + SHEET_NAMES.ARSIP_LAPORAN + '.' : '');
 
   return {
@@ -3243,6 +3637,562 @@ function handleSendAdminGroupReport_(payload, adminUser) {
       reportId: archiveRes && archiveRes.reportId ? archiveRes.reportId : ''
     }
   };
+}
+
+function normalizeScheduledTimestampServer_(rawStr) {
+  const s = String(rawStr || '').trim().replace('T', ' ');
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) {
+    return { valid: false, error: 'Format jadwal kirim harus YYYY-MM-DD HH:mm (contoh: 2026-12-05 21:00).' };
+  }
+  const yr = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const dy = parseInt(m[3], 10);
+  const hr = parseInt(m[4], 10);
+  const mn = parseInt(m[5], 10);
+  const sc = m[6] ? parseInt(m[6], 10) : 0;
+  if (mo < 1 || mo > 12 || dy < 1 || dy > 31 || hr > 23 || mn > 59 || sc > 59) {
+    return { valid: false, error: 'Tanggal atau jam jadwal kirim tidak valid.' };
+  }
+  const formatted =
+    m[1] + '-' + m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5] + ':' + (m[6] || '00');
+  // Parse dalam zona waktu Asia/Jakarta (+07:00)
+  const targetDate = new Date(m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + (m[6] || '00') + '+07:00');
+  const targetMs = targetDate.getTime();
+  if (!isFinite(targetMs)) {
+    return { valid: false, error: 'Tanggal jadwal tidak dapat diproses.' };
+  }
+  return { valid: true, formatted: formatted, targetMs: targetMs };
+}
+
+function handleSaveReportSettings_(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  }
+  const current = loadConfigObject_(ss);
+
+  let nextTemplates = current.reportTemplates || DEFAULT_REPORT_TEMPLATES_SERVER;
+  if (payload.reportTemplates && typeof payload.reportTemplates === 'object') {
+    const merged = Object.assign({}, nextTemplates);
+    for (let i = 0; i < VALID_REPORT_TYPES_SERVER.length; i++) {
+      const k = VALID_REPORT_TYPES_SERVER[i];
+      if (payload.reportTemplates[k] !== undefined) {
+        const val = String(payload.reportTemplates[k] || '').trim().substring(0, 4000);
+        merged[k] = val || DEFAULT_REPORT_TEMPLATES_SERVER[k];
+      }
+    }
+    nextTemplates = merged;
+  }
+
+  let nextTargets = current.reportTargets || [];
+  if (Array.isArray(payload.reportTargets)) {
+    nextTargets = parseReportTargetsServer_(payload.reportTargets);
+  }
+
+  let nextAuto = current.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER;
+  if (payload.autoReportConfig && typeof payload.autoReportConfig === 'object') {
+    const mergedAuto = Object.assign({}, nextAuto, payload.autoReportConfig);
+    nextAuto = parseAutoReportConfigServer_(mergedAuto);
+    // Pertahankan catatan lastRun terakhir kecuali jadwal direset
+    nextAuto.lastRunDate = current.autoReportConfig ? current.autoReportConfig.lastRunDate : '';
+    nextAuto.lastRunAt = current.autoReportConfig ? current.autoReportConfig.lastRunAt : '';
+    nextAuto.lastRunStatus = current.autoReportConfig ? current.autoReportConfig.lastRunStatus : '';
+  }
+
+  upsertSettingKey_(sheet, 'reportTemplates', JSON.stringify(nextTemplates));
+  upsertSettingKey_(sheet, 'reportTargets', JSON.stringify(nextTargets));
+  upsertSettingKey_(sheet, 'autoReportConfig', JSON.stringify(nextAuto));
+  SpreadsheetApp.flush();
+
+  if (nextAuto.enabled) {
+    ensureRecurringQueueTrigger_();
+  }
+
+  return {
+    status: 'success',
+    message: 'Pengaturan template & jadwal rekap otomatis berhasil disimpan.',
+    data: {
+      config: loadConfigObject_(ss)
+    }
+  };
+}
+
+function handleRunAutoReportNow_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) return { status: 'error', message: 'Spreadsheet aktif tidak ditemukan.' };
+  const config = loadConfigObject_(ss);
+  const effectiveAuto =
+    payload && payload.overrideConfig && typeof payload.overrideConfig === 'object'
+      ? parseAutoReportConfigServer_(Object.assign({}, config.autoReportConfig, payload.overrideConfig))
+      : config.autoReportConfig;
+
+  const senderLabel = (adminUser && adminUser.nama ? adminUser.nama : 'Admin') + ' (Uji Rekap Otomatis)';
+  const execRes = executeAutoReport_(ss, config, effectiveAuto, senderLabel, false);
+  if (!execRes.ok) {
+    return { status: 'error', message: execRes.detail };
+  }
+  return {
+    status: 'success',
+    message: execRes.detail,
+    data: {
+      detail: execRes.detail,
+      reportId: execRes.reportId || '',
+      config: loadConfigObject_(ss)
+    }
+  };
+}
+
+function checkAndRunAutoReport_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) return { ran: false, detail: 'Spreadsheet tidak ditemukan.' };
+  const config = loadConfigObject_(ss);
+  const autoCfg = config.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER;
+  if (!autoCfg.enabled) return { ran: false, detail: 'Rekap otomatis nonaktif.' };
+
+  const now = new Date();
+  const todayIso = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  if (autoCfg.lastRunDate === todayIso) {
+    return { ran: false, detail: 'Rekap otomatis hari ini sudah terkirim.' };
+  }
+
+  // Cek hari aktif (0=Min..6=Sab dalam zona waktu Asia/Jakarta)
+  const dayIsoNum = Utilities.formatDate(now, TIMEZONE, 'u'); // '1'=Mon .. '7'=Sun
+  const jsDayStr = dayIsoNum === '7' ? '0' : dayIsoNum;
+  const activeDays = Array.isArray(autoCfg.days) && autoCfg.days.length > 0 ? autoCfg.days : ['everyday'];
+  const dayMatched = activeDays.indexOf('everyday') !== -1 || activeDays.indexOf(jsDayStr) !== -1;
+  if (!dayMatched) {
+    return { ran: false, detail: 'Hari ini bukan hari aktif jadwal rekap otomatis.' };
+  }
+
+  // Cek jam & menit (WIB)
+  const curHour = parseInt(Utilities.formatDate(now, TIMEZONE, 'HH'), 10);
+  const curMin = parseInt(Utilities.formatDate(now, TIMEZONE, 'mm'), 10);
+  const curTotalMin = curHour * 60 + curMin;
+  const targetTotalMin = (Number(autoCfg.hour) || 21) * 60 + (Number(autoCfg.minute) || 0);
+  if (curTotalMin < targetTotalMin) {
+    return { ran: false, detail: 'Belum masuk waktu jadwal kirim otomatis.' };
+  }
+
+  // Kunci lock agar tidak terjadi double-send bila dua trigger beririsan
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return { ran: false, detail: 'Lock sibuk saat menjalankan rekap otomatis.' };
+  }
+  try {
+    const freshConfig = loadConfigObject_(ss);
+    const freshAuto = freshConfig.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER;
+    if (!freshAuto.enabled || freshAuto.lastRunDate === todayIso) {
+      return { ran: false, detail: 'Sudah dijalankan oleh proses sebelumnya.' };
+    }
+    const execRes = executeAutoReport_(ss, freshConfig, freshAuto, 'Sistem Otomatis (' + pad2Server_(freshAuto.hour) + ':' + pad2Server_(freshAuto.minute) + ' WIB)', true);
+    return { ran: true, ok: execRes.ok, detail: execRes.detail };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function pad2Server_(n) {
+  const num = Number(n) || 0;
+  return num < 10 ? '0' + num : String(num);
+}
+
+function executeAutoReport_(ss, config, autoCfg, senderLabel, markTodayRun) {
+  const destRaw = String(autoCfg.targetDestination || '').trim() || String(config.adminWaGroupId || '').trim();
+  const targetCheck = normalizeWaDestinationServer_(destRaw);
+  if (!targetCheck.valid) {
+    const msg = 'Tujuan WA untuk rekap otomatis belum diatur atau tidak valid.';
+    updateAutoReportRunMeta_(ss, config, markTodayRun, false, msg);
+    return { ok: false, detail: msg };
+  }
+  if (!config.waApiKey) {
+    const msg = 'API Key nomor WA belum diatur di Pengaturan.';
+    updateAutoReportRunMeta_(ss, config, markTodayRun, false, msg);
+    return { ok: false, detail: msg };
+  }
+
+  const reportType = VALID_REPORT_TYPES_SERVER.indexOf(autoCfg.reportType) !== -1 ? autoCfg.reportType : 'ringkasan_utama';
+  const sendMode = autoCfg.sendMode === 'text' ? 'text' : 'image_caption';
+  const targetLabel = autoCfg.targetLabel || (targetCheck.kind === 'group' ? (config.adminWaGroupName || 'Grup WA Admin') : targetCheck.destination);
+
+  const bundle = computeServerReportBundle_(ss, config, reportType);
+  let mediaUrl = '';
+  let tempFileId = '';
+
+  if (sendMode === 'image_caption') {
+    try {
+      const chartBlob = generateServerChartBlob_(reportType, bundle);
+      if (chartBlob) {
+        const tempGraphic = createTempReportGraphicFromBlob_(chartBlob, 'auto_' + reportType);
+        mediaUrl = tempGraphic.directImageUrl || '';
+        tempFileId = tempGraphic.fileId || '';
+      }
+    } catch (chartErr) {
+      Logger.log('Info generate grafik server otomatis (' + reportType + '): ' + chartErr);
+    }
+  }
+
+  const sendRes = sendWaToTarget_(targetCheck.destination, bundle.messageText, config, mediaUrl);
+  if (!sendRes.ok && tempFileId) {
+    trashTempGraphicFileNow_(tempFileId);
+  }
+
+  const archiveRes = logDashboardReportArchive_(ss, {
+    title: bundle.title,
+    jenisKirim: mediaUrl ? 'Otomatis (Grafik + Caption)' : 'Otomatis (Teks)',
+    filterContext: bundle.periodeLabel + ' | Tujuan: ' + targetLabel,
+    messageText: bundle.messageText,
+    senderLabel: senderLabel,
+    statusKirim: sendRes.ok ? 'Terkirim' : 'Gagal',
+    detail: sendRes.detail
+  });
+
+  updateAutoReportRunMeta_(ss, config, markTodayRun && sendRes.ok, sendRes.ok, sendRes.detail);
+
+  return {
+    ok: sendRes.ok,
+    detail: sendRes.detail,
+    reportId: archiveRes && archiveRes.reportId ? archiveRes.reportId : ''
+  };
+}
+
+function updateAutoReportRunMeta_(ss, config, markToday, ok, statusMsg) {
+  try {
+    const sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+    if (!sheet) return;
+    const now = new Date();
+    const todayIso = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+    const curAuto = Object.assign({}, config.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER);
+    if (markToday) curAuto.lastRunDate = todayIso;
+    curAuto.lastRunAt = formatTimestamp_(now);
+    curAuto.lastRunStatus = (ok ? 'Sukses: ' : 'Gagal: ') + String(statusMsg || '').substring(0, 180);
+    upsertSettingKey_(sheet, 'autoReportConfig', JSON.stringify(curAuto));
+    SpreadsheetApp.flush();
+  } catch (err) {
+    Logger.log('Info simpan meta eksekusi rekap otomatis: ' + err);
+  }
+}
+
+function computeServerReportBundle_(ss, config, reportType) {
+  const now = new Date();
+  const todayIso = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const currentYm = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM');
+  const waktuCetak = Utilities.formatDate(now, TIMEZONE, 'dd/MM/yyyy HH:mm') + ' WIB';
+  const tanggalHariIni = formatTanggalIndoServer_(todayIso);
+  const periodeBulanLabel = formatBulanLabelServer_(currentYm);
+
+  const donaturRows = readSheetAsObjects_(ss.getSheetByName(SHEET_NAMES.DONATUR)).map(function (row) {
+    return {
+      idDonatur: String(row.ID_Donatur || '').trim(),
+      tanggalDaftar: formatCellDateString_(row.Tanggal_Daftar),
+      namaLengkap: String(row.Nama_Lengkap || '').trim(),
+      domisili: String(row.Domisili || '').trim(),
+      provinsi: String(row.Provinsi || '').trim(),
+      pulau: String(row.Pulau || '').trim(),
+      nominalKomitmen: parseNumber_(row.Nominal_Komitmen),
+      statusAktif: normalizeStatusAktif_(row.Status_Aktif),
+      statusGrupWa: normalizeStatusGrup_(row.Status_Grup_WA)
+    };
+  }).filter(function (d) { return d.idDonatur !== '' || d.namaLengkap !== ''; });
+
+  const trxRows = readSheetAsObjects_(ss.getSheetByName(SHEET_NAMES.TRANSAKSI)).map(function (row) {
+    const waktuInput = formatCellDateString_(row.Waktu_Input);
+    const tanggalTransfer = formatIsoDateCell_(row.Tanggal_Transfer) || waktuInput.substring(0, 10);
+    const jenisDonatur = normalizeJenisDonatur_(row.Jenis_Donatur, row.ID_Donatur);
+    const nominalTransfer = parseNumber_(row.Nominal_Transfer);
+    const donasiLainnya = jenisDonatur === 'Umum' ? 0 : Math.max(0, parseNumber_(row.Donasi_Lainnya));
+    const nominalKomitmen = jenisDonatur === 'Umum' ? 0 : Math.max(0, parseNumber_(row.Nominal_Komitmen) || (nominalTransfer - donasiLainnya));
+    return {
+      idTransaksi: String(row.ID_Transaksi || '').trim(),
+      waktuInput: waktuInput,
+      tanggalKonfirmasi: waktuInput.substring(0, 10) || tanggalTransfer,
+      tanggalTransfer: tanggalTransfer,
+      jenisDonatur: jenisDonatur,
+      idDonatur: String(row.ID_Donatur || '').trim(),
+      bulanTagihan: formatBulanTagihan_(row.Bulan_Tagihan),
+      nominalKomitmen: nominalKomitmen,
+      donasiLainnya: donasiLainnya,
+      nominalTransfer: nominalTransfer,
+      statusVerifikasi: String(row.Status_Verifikasi || 'Pending').trim()
+    };
+  }).filter(function (t) { return t.idTransaksi !== ''; });
+
+  let donaturAktif = 0;
+  let potensiBulanan = 0;
+  let donaturBaruHariIni = 0;
+  let donaturBaruBulan = 0;
+  let sudahGrupWa = 0;
+  let belumGrupWa = 0;
+
+  const nominalBuckets = {};
+  const provBuckets = {};
+  const growthByDate = {};
+
+  for (let i = 0; i < donaturRows.length; i++) {
+    const d = donaturRows[i];
+    const regDate = String(d.tanggalDaftar || '').substring(0, 10);
+    if (regDate === todayIso) donaturBaruHariIni++;
+    if (regDate.substring(0, 7) === currentYm) donaturBaruBulan++;
+    if (regDate) {
+      growthByDate[regDate] = (growthByDate[regDate] || 0) + 1;
+    }
+    if (d.statusAktif === 'Aktif') {
+      donaturAktif++;
+      potensiBulanan += d.nominalKomitmen || 0;
+      const nomKey = String(d.nominalKomitmen || 0);
+      nominalBuckets[nomKey] = (nominalBuckets[nomKey] || 0) + 1;
+    }
+    if (d.statusGrupWa === 'Sudah Bergabung') sudahGrupWa++;
+    else belumGrupWa++;
+
+    const prov = d.provinsi || d.domisili || 'Lainnya';
+    provBuckets[prov] = (provBuckets[prov] || 0) + 1;
+  }
+
+  let danaValidHariIni = 0;
+  let trxHariIni = 0;
+  let totalValidBulan = 0;
+  let validTetapBulan = 0;
+  let validTambahanBulan = 0;
+  let jumlahTrxBulan = 0;
+  let pendingBulanCount = 0;
+  let pendingBulanSum = 0;
+  let totalValidSemua = 0;
+  let jumlahTrxSemua = 0;
+  const paidDonorsBulan = {};
+  const danaByConfirmDate = {};
+  const danaByMonth = {};
+
+  for (let j = 0; j < trxRows.length; j++) {
+    const t = trxRows[j];
+    const confDate = t.tanggalKonfirmasi || t.tanggalTransfer;
+    const isValid = t.statusVerifikasi === 'Valid';
+    const isPending = t.statusVerifikasi === 'Pending';
+
+    if (isValid) {
+      totalValidSemua += t.nominalTransfer;
+      jumlahTrxSemua++;
+      if (confDate) {
+        danaByConfirmDate[confDate] = (danaByConfirmDate[confDate] || 0) + t.nominalTransfer;
+        const ymKey = confDate.substring(0, 7);
+        danaByMonth[ymKey] = (danaByMonth[ymKey] || 0) + t.nominalTransfer;
+      }
+      if (confDate === todayIso) {
+        danaValidHariIni += t.nominalTransfer;
+        trxHariIni++;
+      }
+    }
+
+    if (t.bulanTagihan === currentYm) {
+      if (isValid) {
+        totalValidBulan += t.nominalTransfer;
+        jumlahTrxBulan++;
+        if (t.jenisDonatur === 'Umum') {
+          validTambahanBulan += t.nominalTransfer;
+        } else {
+          validTetapBulan += t.nominalKomitmen;
+          validTambahanBulan += t.donasiLainnya;
+          if (t.idDonatur && t.idDonatur !== 'UMUM') paidDonorsBulan[t.idDonatur] = true;
+        }
+      } else if (isPending) {
+        pendingBulanCount++;
+        pendingBulanSum += t.nominalTransfer;
+      }
+    }
+  }
+
+  const orangBerdonasiBulan = Object.keys(paidDonorsBulan).length;
+  const kepatuhanPct = donaturAktif > 0 ? ((orangBerdonasiBulan / donaturAktif) * 100).toFixed(1) + '%' : '0%';
+
+  // Bangun seri 14 hari terakhir (untuk dana masuk & pertambahan donatur) + 6 bulan terakhir (untuk ringkasan utama)
+  const last14Days = [];
+  for (let dIdx = 13; dIdx >= 0; dIdx--) {
+    const dt = new Date(now.getTime() - dIdx * 24 * 60 * 60 * 1000);
+    const iso = Utilities.formatDate(dt, TIMEZONE, 'yyyy-MM-dd');
+    const shortLbl = Utilities.formatDate(dt, TIMEZONE, 'dd/MM');
+    last14Days.push({
+      iso: iso,
+      label: shortLbl,
+      danaValid: danaByConfirmDate[iso] || 0,
+      donaturBaru: growthByDate[iso] || 0
+    });
+  }
+
+  const last6Months = [];
+  const curYr = parseInt(currentYm.substring(0, 4), 10);
+  const curMo = parseInt(currentYm.substring(5, 7), 10);
+  for (let mIdx = 5; mIdx >= 0; mIdx--) {
+    const dt = new Date(curYr, curMo - 1 - mIdx, 1);
+    const ym = Utilities.formatDate(dt, TIMEZONE, 'yyyy-MM');
+    const shortMo = BULAN_INDO_SERVER[dt.getMonth()].substring(0, 3) + ' ' + String(dt.getFullYear()).substring(2);
+    last6Months.push({
+      ym: ym,
+      label: shortMo,
+      danaValid: danaByMonth[ym] || 0
+    });
+  }
+
+  // Rincian sesuai jenis rekap
+  let rincianLines = [];
+  let periodeLabel = periodeBulanLabel;
+  let chartSeries = [];
+
+  if (reportType === 'dana_masuk') {
+    periodeLabel = '14 Hari Terakhir (Tgl Konfirmasi)';
+    const last7 = last14Days.slice(-7);
+    rincianLines = last7.map(function (item) {
+      return '• ' + item.label + ': *' + formatRupiahServer_(item.danaValid) + '*';
+    });
+    chartSeries = last14Days.map(function (item) { return { label: item.label, value: item.danaValid }; });
+  } else if (reportType === 'pertambahan_donatur') {
+    periodeLabel = '14 Hari Terakhir';
+    const last7 = last14Days.slice(-7);
+    rincianLines = last7.map(function (item) {
+      return '• ' + item.label + ': *+' + item.donaturBaru + ' donatur*';
+    });
+    chartSeries = last14Days.map(function (item) { return { label: item.label, value: item.donaturBaru }; });
+  } else if (reportType === 'komitmen_nominal') {
+    periodeLabel = 'Donatur Tetap Aktif';
+    const sortedNom = Object.keys(nominalBuckets)
+      .map(function (k) { return { nominal: Number(k) || 0, count: nominalBuckets[k] }; })
+      .sort(function (a, b) { return b.count - a.count || b.nominal - a.nominal; })
+      .slice(0, 8);
+    rincianLines = sortedNom.map(function (item, idx) {
+      return (idx + 1) + '. ' + formatRupiahServer_(item.nominal) + '/bln: *' + item.count + ' donatur*';
+    });
+    chartSeries = sortedNom.map(function (item) {
+      return { label: formatRupiahServer_(item.nominal), value: item.count };
+    });
+  } else if (reportType === 'sebaran_wilayah') {
+    periodeLabel = 'Top 10 Provinsi';
+    const sortedProv = Object.keys(provBuckets)
+      .map(function (k) { return { label: k, count: provBuckets[k] }; })
+      .sort(function (a, b) { return b.count - a.count; })
+      .slice(0, 10);
+    rincianLines = sortedProv.map(function (item, idx) {
+      return (idx + 1) + '. ' + item.label + ': *' + item.count + ' donatur*';
+    });
+    chartSeries = sortedProv.map(function (item) { return { label: item.label, value: item.count }; });
+  } else {
+    periodeLabel = periodeBulanLabel;
+    rincianLines = last6Months.map(function (item) {
+      return '• ' + item.label + ': ' + formatRupiahServer_(item.danaValid);
+    });
+    chartSeries = last6Months.map(function (item) { return { label: item.label, value: item.danaValid }; });
+  }
+
+  const title = REPORT_TITLES_SERVER[reportType] || 'Laporan Ringkasan Utama DAIKITA';
+  const templates = config.reportTemplates || DEFAULT_REPORT_TEMPLATES_SERVER;
+  const tpl = String(templates[reportType] || DEFAULT_REPORT_TEMPLATES_SERVER[reportType] || '');
+
+  const vars = {
+    '{lembaga}': config.namaLembaga || NAMA_LEMBAGA,
+    '{judul}': title,
+    '{periode}': periodeLabel,
+    '{tanggal_hari_ini}': tanggalHariIni,
+    '{waktu_cetak}': waktuCetak,
+    '{dana_valid_hari_ini}': formatRupiahServer_(danaValidHariIni),
+    '{trx_hari_ini}': String(trxHariIni),
+    '{donatur_baru_hari_ini}': String(donaturBaruHariIni),
+    '{total_valid_bulan}': formatRupiahServer_(totalValidBulan),
+    '{valid_tetap_bulan}': formatRupiahServer_(validTetapBulan),
+    '{valid_tambahan_bulan}': formatRupiahServer_(validTambahanBulan),
+    '{jumlah_trx_bulan}': String(jumlahTrxBulan),
+    '{pending_bulan}': pendingBulanCount + ' trx (' + formatRupiahServer_(pendingBulanSum) + ')',
+    '{donatur_aktif}': String(donaturAktif),
+    '{total_donatur}': String(donaturRows.length),
+    '{donatur_baru_bulan}': String(donaturBaruBulan),
+    '{potensi_bulanan}': formatRupiahServer_(potensiBulanan),
+    '{kepatuhan_pct}': kepatuhanPct,
+    '{orang_berdonasi_bulan}': String(orangBerdonasiBulan),
+    '{total_valid_semua}': formatRupiahServer_(totalValidSemua),
+    '{jumlah_trx_semua}': String(jumlahTrxSemua),
+    '{sudah_grup_wa}': String(sudahGrupWa),
+    '{belum_grup_wa}': String(belumGrupWa),
+    '{rincian}': rincianLines.length > 0 ? rincianLines.join('\n') : '-',
+    '{link_admin}': APP_ADMIN_URL
+  };
+
+  let rendered = tpl;
+  Object.keys(vars).forEach(function (tok) {
+    rendered = rendered.split(tok).join(vars[tok]);
+  });
+
+  return {
+    title: title,
+    periodeLabel: periodeLabel,
+    messageText: rendered.replace(/\n{3,}/g, '\n\n').trim(),
+    chartSeries: chartSeries
+  };
+}
+
+function generateServerChartBlob_(reportType, bundle) {
+  const series = Array.isArray(bundle.chartSeries) ? bundle.chartSeries : [];
+  if (series.length === 0) return null;
+
+  const isHorizontal = reportType === 'komitmen_nominal' || reportType === 'sebaran_wilayah';
+  const isCurrency = reportType === 'ringkasan_utama' || reportType === 'dana_masuk';
+  const valColLabel = isCurrency ? 'Dana Valid (Rp)' : 'Jumlah Donatur';
+
+  const dtBuilder = Charts.newDataTable()
+    .addColumn(Charts.ColumnType.STRING, 'Kategori')
+    .addColumn(Charts.ColumnType.NUMBER, valColLabel);
+
+  for (let i = 0; i < series.length; i++) {
+    dtBuilder.addRow([String(series[i].label || '-'), Number(series[i].value) || 0]);
+  }
+  const dataTable = dtBuilder.build();
+
+  const chartTitle = (bundle.title || 'Grafik Rekap') + ' — ' + (bundle.periodeLabel || '');
+  const chartColor = reportType === 'dana_masuk' ? '#0ea5e9' : '#059669';
+
+  const builder = isHorizontal ? Charts.newBarChart() : Charts.newColumnChart();
+  const chart = builder
+    .setDataTable(dataTable)
+    .setTitle(chartTitle)
+    .setColors([chartColor])
+    .setDimensions(960, 520)
+    .setLegendPosition(Charts.Position.BOTTOM)
+    .setOption('backgroundColor', '#ffffff')
+    .setOption('titleTextStyle', { color: '#0f172a', fontSize: 16, bold: true })
+    .setOption('chartArea', { left: isHorizontal ? 190 : 95, top: 68, width: isHorizontal ? '68%' : '82%', height: '68%' })
+    .build();
+
+  return chart.getAs('image/png');
+}
+
+function createTempReportGraphicFromBlob_(blob, namePrefix) {
+  const ts = Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd_HHmmss');
+  const rand = String(Math.floor(100 + Math.random() * 900));
+  const safePrefix = String(namePrefix || 'grafik').replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 24);
+  const finalFileName = '_TEMP_WA_GRAFIK_' + safePrefix + '_' + ts + '_' + rand + '.png';
+  blob.setName(finalFileName);
+
+  const rootFolder = getDriveTargetFolder_();
+  const file = rootFolder.createFile(blob);
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (shareErr) {
+    Logger.log('Peringatan izin sharing grafik otomatis: ' + shareErr);
+  }
+  const fileId = file.getId();
+  registerTempGraphicForCleanup_(fileId, Date.now() + TEMP_WA_GRAPHIC_TTL_MS);
+  return {
+    fileId: fileId,
+    directImageUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=s1200'
+  };
+}
+
+function formatTanggalIndoServer_(isoDate) {
+  const s = String(isoDate || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return s || '-';
+  const moIdx = parseInt(m[2], 10) - 1;
+  const dy = parseInt(m[3], 10);
+  const moName = BULAN_INDO_SERVER[moIdx] || m[2];
+  return dy + ' ' + moName + ' ' + m[1];
 }
 
 function logDashboardReportArchive_(ss, entry) {
@@ -3681,6 +4631,7 @@ function processScheduledMessagesInternal_() {
   if (!config.waApiKey) return 0;
 
   const indexMap = getHeaderIndexMap_(sheet);
+  const jenisCol = indexMap.Jenis_Pesan;
   const jadwalCol = indexMap.Jadwal_Kirim;
   const waCol = indexMap.No_WA;
   const isiCol = indexMap.Isi_Pesan;
@@ -3703,18 +4654,24 @@ function processScheduledMessagesInternal_() {
     const jadwalStr = formatCellDateString_(values[r][jadwalCol - 1]);
     if (jadwalStr && jadwalStr > nowStr) continue;
 
-    const noWa = safeNormalizeOrKeep_(values[r][waCol - 1]);
+    const rawTargetVal = String(values[r][waCol - 1] || '').trim();
+    const isGroupTarget = rawTargetVal.indexOf('@g.us') !== -1;
+    const noWa = isGroupTarget ? rawTargetVal : safeNormalizeOrKeep_(rawTargetVal);
     const isi = String(values[r][isiCol - 1] || '').trim();
     const media = mediaCol ? String(values[r][mediaCol - 1] || '').trim() : '';
+    const jenisPesanRow = jenisCol ? String(values[r][jenisCol - 1] || '').trim() : '';
+    const isSingleMsgRekap = jenisPesanRow.indexOf('Rekap') === 0;
 
     if (!noWa || !isi) {
       sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue('Gagal');
-      if (ketCol) sheet.getRange(r + 1, ketCol).setValue('Nomor WA atau isi pesan kosong.');
+      if (ketCol) sheet.getRange(r + 1, ketCol).setValue('Tujuan WA atau isi pesan kosong.');
       processed++;
       continue;
     }
 
-    const res = sendWaViaRechat_(noWa, isi, config, media);
+    const res = isGroupTarget
+      ? sendWaGroupViaRechat_(noWa, isi, config, media)
+      : sendWaViaRechat_(noWa, isi, config, media, '', isSingleMsgRekap);
     const doneTime = formatTimestamp_(new Date());
     sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue(res.ok ? 'Terkirim' : 'Gagal');
     if (ketCol) sheet.getRange(r + 1, ketCol).setValue(res.detail);
@@ -4991,7 +5948,9 @@ function createTempReportGraphicForWa_(params) {
   }
 
   const fileId = file.getId();
-  registerTempGraphicForCleanup_(fileId, Date.now() + TEMP_WA_GRAPHIC_TTL_MS);
+  const customTtl = Number(params.ttlMs);
+  const ttlMs = isFinite(customTtl) && customTtl >= TEMP_WA_GRAPHIC_TTL_MS ? customTtl : TEMP_WA_GRAPHIC_TTL_MS;
+  registerTempGraphicForCleanup_(fileId, Date.now() + ttlMs);
 
   return {
     fileId: fileId,

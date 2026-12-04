@@ -587,7 +587,13 @@ export function sanitizeLegacyBrandText(raw?: string): string {
     .replace(/kafalah\s+da['’]?i/gi, 'Dakwah Pelosok')
     .replace(/penyaluran\s+kafalah/gi, 'penyaluran donasi')
     .replace(/\bkafalah\b/gi, 'Dakwah Pelosok')
-    .replace(/DAIKITA\s*[-–—]\s*Dakwah\s+Pelosok/gi, APP_BRAND_NAME);
+    .replace(/\s*[-–—|•]?\s*wahdah\s+islamiyah\b/gi, '')
+    .replace(/\bwahdah\s+islamiyah\b/gi, 'DAIKITA')
+    .replace(/\s*[-–—|•]?\s*\bwahdah\b/gi, '')
+    .replace(/DAIKITA\s*[-–—]\s*Dakwah\s+Pelosok/gi, APP_BRAND_NAME)
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .trim();
 }
 
 export interface ManualConfirmWaParams {

@@ -915,7 +915,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Logo Lembaga (Wahdah Islamiyah)
+                      Logo Lembaga
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
                       Ditampilkan di header aplikasi, ikon browser (favicon), dan bahan gambar

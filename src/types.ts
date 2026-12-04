@@ -78,6 +78,44 @@ export interface EmailTemplateItem {
   body: string;
 }
 
+export type ReportTypeKey =
+  | 'ringkasan_utama'
+  | 'dana_masuk'
+  | 'pertambahan_donatur'
+  | 'komitmen_nominal'
+  | 'sebaran_wilayah';
+
+export type ReportSendMode = 'text' | 'image_caption';
+
+export interface ReportTargetOption {
+  id: string;
+  label: string;
+  destination: string; // ID Grup WA (...g.us) atau nomor WA (628...)
+  kind: 'group' | 'individual';
+}
+
+export interface AutoReportScheduleConfig {
+  enabled: boolean;
+  hour: number; // 0 - 23 (default 21)
+  minute: number; // 0 - 59 (default 0)
+  days: string[]; // ['everyday'] atau subset ['0','1','2','3','4','5','6'] (0=Min..6=Sab)
+  reportType: ReportTypeKey;
+  sendMode: ReportSendMode;
+  targetDestination: string; // Kosong = gunakan adminWaGroupId
+  targetLabel: string;
+  lastRunDate?: string; // YYYY-MM-DD
+  lastRunAt?: string;
+  lastRunStatus?: string;
+}
+
+export type ReportTemplatesMap = Record<ReportTypeKey, string>;
+
+export interface SaveReportSettingsPayload {
+  reportTemplates?: Partial<ReportTemplatesMap>;
+  reportTargets?: ReportTargetOption[];
+  autoReportConfig?: AutoReportScheduleConfig;
+}
+
 export interface LembagaConfig {
   namaLembaga: string;
   tagline: string;
@@ -126,6 +164,10 @@ export interface LembagaConfig {
   emailTemplateReminder: EmailTemplateItem;
   /** Legacy array untuk kompatibilitas mundur */
   emailTemplates: EmailTemplateItem[];
+  /** Pengaturan Template Rekap Dashboard, Daftar Tujuan, & Jadwal Otomatis (mis. 21:00) */
+  reportTemplates?: ReportTemplatesMap;
+  reportTargets?: ReportTargetOption[];
+  autoReportConfig?: AutoReportScheduleConfig;
 }
 
 export interface Donatur {
@@ -371,7 +413,11 @@ export interface ScheduleBroadcastItemPayload {
 export interface SendAdminGroupReportPayload {
   title: string;
   messageText: string;
+  reportType?: ReportTypeKey;
   filterContext?: string;
+  targetDestination?: string;
+  targetLabel?: string;
+  scheduleAt?: string; // YYYY-MM-DD HH:mm:ss jika dijadwalkan
   imageBase64?: string;
   imageMimeType?: string;
   fileName?: string;
@@ -382,6 +428,8 @@ export interface SendAdminGroupReportResult {
   detail: string;
   reportId?: string;
   imageUrl?: string;
+  scheduled?: boolean;
+  antreanItem?: ScheduledMessageItem;
 }
 
 export type PageSizeOption = 10 | 20 | 50 | 100 | 500 | 'all';

@@ -28,6 +28,7 @@ import {
   AdminSession,
   AdminTabKey,
   AppDataState,
+  AutoReportScheduleConfig,
   Donatur,
   DonorLookupResult,
   JapriStatEntry,
@@ -37,6 +38,7 @@ import {
   RegisterDonaturPayload,
   SaveAdminAksesPayload,
   SavePengaturanPayload,
+  SaveReportSettingsPayload,
   ScheduleBroadcastItemPayload,
   SendAdminGroupReportPayload,
   SendBroadcastSinglePayload,
@@ -65,10 +67,12 @@ import {
   lookupDonaturByWa,
   processScheduledQueue,
   registerDonatur,
+  runAutoReportNow,
   saveAdminAkses,
   saveGasUrl,
   saveInviteTemplates,
   savePengaturan,
+  saveReportSettings,
   scheduleWaBroadcast,
   sendAdminGroupReport,
   sendBroadcastSingle,
@@ -926,21 +930,82 @@ export default function App() {
 
   const handleSendAdminGroupReport = async (
     payload: SendAdminGroupReportPayload
-  ): Promise<{ ok: boolean; message: string; imageUrl?: string }> => {
+  ): Promise<{ ok: boolean; message: string; imageUrl?: string; scheduled?: boolean }> => {
     const res = await sendAdminGroupReport(gasUrl, payload, adminToken);
     if (res.code === 'AUTH_REQUIRED') {
       clearAdminSession(res.message);
       return { ok: false, message: res.message };
     }
     if (res.status === 'success') {
-      notify('success', 'Notifikasi Grup Admin terkirim', res.data?.detail || res.message);
+      if (res.data?.antreanItem) {
+        setData((prev) => ({
+          ...prev,
+          antreanPesan: [res.data!.antreanItem!, ...(prev.antreanPesan || [])],
+        }));
+      }
+      notify(
+        'success',
+        res.data?.scheduled ? 'Rekap terjadwal disimpan' : 'Notifikasi Rekap terkirim',
+        res.data?.detail || res.message
+      );
       return {
         ok: true,
         message: res.data?.detail || res.message,
         imageUrl: res.data?.imageUrl,
+        scheduled: res.data?.scheduled,
       };
     }
-    notify('error', 'Gagal kirim ke Grup Admin', res.message);
+    notify('error', 'Gagal mengirim rekap WA', res.message);
+    return { ok: false, message: res.message };
+  };
+
+  const handleSaveReportSettings = async (
+    payload: SaveReportSettingsPayload
+  ): Promise<boolean> => {
+    const res = await saveReportSettings(gasUrl, payload, adminToken);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return false;
+    }
+    if (res.status === 'success' && res.data?.config) {
+      setData((prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          reportTemplates: res.data!.config.reportTemplates,
+          reportTargets: res.data!.config.reportTargets,
+          autoReportConfig: res.data!.config.autoReportConfig,
+        },
+      }));
+      notify('success', 'Pengaturan rekap disimpan', res.message);
+      return true;
+    }
+    notify('error', 'Gagal menyimpan pengaturan rekap', res.message);
+    return false;
+  };
+
+  const handleRunAutoReportNow = async (
+    overrideConfig?: Partial<AutoReportScheduleConfig>
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await runAutoReportNow(gasUrl, adminToken, overrideConfig);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return { ok: false, message: res.message };
+    }
+    if (res.status === 'success') {
+      if (res.data?.config) {
+        setData((prev) => ({
+          ...prev,
+          config: {
+            ...prev.config,
+            autoReportConfig: res.data!.config!.autoReportConfig,
+          },
+        }));
+      }
+      notify('success', 'Tes rekap otomatis terkirim', res.data?.detail || res.message);
+      return { ok: true, message: res.data?.detail || res.message };
+    }
+    notify('error', 'Gagal mengirim tes rekap otomatis', res.message);
     return { ok: false, message: res.message };
   };
 
@@ -1547,6 +1612,8 @@ export default function App() {
               setActiveTab(view === 'donatur' ? 'donatur' : 'mutasi');
             }}
             onSendAdminGroupReport={handleSendAdminGroupReport}
+            onSaveReportSettings={handleSaveReportSettings}
+            onRunAutoReportNow={handleRunAutoReportNow}
             onNotify={notify}
           />
         )}

@@ -5,7 +5,9 @@ import {
   ArrowUp,
   ArrowUpDown,
   BarChart3,
+  Bell,
   Calendar,
+  CalendarClock,
   Coins,
   LayoutGrid,
   MapPin,
@@ -14,9 +16,12 @@ import {
 } from 'lucide-react';
 import { WILAYAH_KABUPATEN } from '../data/wilayah';
 import {
+  AutoReportScheduleConfig,
   Donatur,
   LembagaConfig,
   PageSizeOption,
+  ReportTypeKey,
+  SaveReportSettingsPayload,
   SendAdminGroupReportPayload,
   StatusAktif,
   ToastMessage,
@@ -24,19 +29,29 @@ import {
 } from '../types';
 import {
   buildMonthSequence,
+  extractIsoDateFromDateStr,
   extractYearMonthFromDateStr,
   formatBulanLabel,
   formatBulanShortLabel,
   formatRupiah,
+  formatTanggalIndo,
   getAdjacentYearMonth,
   getCurrentYearMonth,
+  getTodayIsoDate,
   normalizeMinatGrup,
   normalizeStatusGrup,
   normalizeWA,
 } from '../utils/formatters';
 import { DashboardReportBundle, formatNowIndoStamp } from '../utils/dashboardGraphic';
+import {
+  REPORT_TYPE_MAP,
+  ReportTemplateContext,
+  renderReportTemplate,
+  resolveReportTemplates,
+} from '../utils/reportTemplates';
 import { DashboardCharts } from './DashboardCharts';
 import { DashboardReportActions } from './DashboardReportActions';
+import { DashboardReportCenter } from './DashboardReportCenter';
 import { PaginationBar, slicePaginated } from './PaginationBar';
 
 interface TabDashboardProps {
@@ -47,7 +62,11 @@ interface TabDashboardProps {
   onOpenMutasi: (subView: 'mutasi' | 'donatur') => void;
   onSendAdminGroupReport: (
     payload: SendAdminGroupReportPayload
-  ) => Promise<{ ok: boolean; message: string; imageUrl?: string }>;
+  ) => Promise<{ ok: boolean; message: string; imageUrl?: string; scheduled?: boolean }>;
+  onSaveReportSettings: (payload: SaveReportSettingsPayload) => Promise<boolean>;
+  onRunAutoReportNow: (
+    overrideConfig?: Partial<AutoReportScheduleConfig>
+  ) => Promise<{ ok: boolean; message: string }>;
   onNotify?: (type: ToastMessage['type'], title: string, description?: string) => void;
 }
 
@@ -108,6 +127,8 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
   isLoading,
   onOpenMutasi,
   onSendAdminGroupReport,
+  onSaveReportSettings,
+  onRunAutoReportNow,
   onNotify,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState(getCurrentYearMonth());
@@ -121,8 +142,19 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
   const [summarySortDir, setSummarySortDir] = useState<'asc' | 'desc'>('desc');
   const [summaryPage, setSummaryPage] = useState(1);
   const [summaryPageSize, setSummaryPageSize] = useState<PageSizeOption>(10);
+  const [reportCenterOpen, setReportCenterOpen] = useState(false);
+  const [reportCenterTab, setReportCenterTab] = useState<'send' | 'auto' | 'templates'>('send');
+  const [reportCenterType, setReportCenterType] = useState<ReportTypeKey>('ringkasan_utama');
 
   const brandName = config.namaLembaga || 'DAIKITA — Dakwah Pelosok';
+  const savedReportTemplates = useMemo(
+    () => resolveReportTemplates(config.reportTemplates),
+    [config.reportTemplates]
+  );
+  const autoCfg = config.autoReportConfig;
+  const autoScheduleLabel = autoCfg
+    ? `${String(autoCfg.hour ?? 21).padStart(2, '0')}:${String(autoCfg.minute ?? 0).padStart(2, '0')}`
+    : '21:00';
 
   const monthTransaksi = useMemo(
     () => transaksiList.filter((t) => t.bulanTagihan === selectedMonth),
@@ -522,586 +554,6 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
   // ==================== BUILDERS NOTIFIKASI GRUP ADMIN & GRAFIK ====================
   const monthLabel = formatBulanLabel(selectedMonth);
 
-  const buildPotensiCardReport = (): DashboardReportBundle => {
-    const activeOnly = donaturList.filter((d) => d.statusAktif === 'Aktif');
-    const tierCounts = new Map<number, number>();
-    activeOnly.forEach((d) => {
-      const n = Math.round(d.nominalKomitmen || 0);
-      tierCounts.set(n, (tierCounts.get(n) || 0) + 1);
-    });
-    const topTiers = Array.from(tierCounts.entries())
-      .map(([nominal, count]) => ({ nominal, count, subtotal: nominal * count }))
-      .sort((a, b) => b.subtotal - a.subtotal)
-      .slice(0, 8);
-
-    const title = `Potensi Dana Komitmen per Bulan (${monthLabel})`;
-    const lines = [
-      `*[${brandName}] ${title}*`,
-      `Dicetak: ${formatNowIndoStamp()}`,
-      '',
-      `• Total Potensi Dana / Bulan: *${formatRupiah(overallMetrics.potensiPerBulanRp)}*`,
-      `• Jumlah Donatur Tetap Aktif: *${overallMetrics.activeCount} donatur* (dari ${overallMetrics.totalDonatur} terdaftar)`,
-      `• Rata-rata Komitmen / Donatur Aktif: *${formatRupiah(overallMetrics.rataRataKomitmenRp)}*`,
-      '',
-      `*Nominal Penyumbang Potensi Terbesar:*`,
-      ...(topTiers.length > 0
-        ? topTiers.map(
-            (t, i) =>
-              `${i + 1}. ${formatRupiah(t.nominal)} × ${t.count} donatur = *${formatRupiah(t.subtotal)}*`
-          )
-        : ['- Belum ada data donatur aktif']),
-    ];
-
-    return {
-      title,
-      fileName: `Potensi_Dana_Bulanan_${selectedMonth}`,
-      messageText: lines.join('\n'),
-      graphicSpec: {
-        kind: 'horizontalBars',
-        brandName,
-        title,
-        subtitle: 'Komposisi kontribusi potensi dana bulanan berdasarkan nominal komitmen donatur aktif',
-        filterBadge: `Donatur Aktif: ${overallMetrics.activeCount} · Acuan ${monthLabel}`,
-        kpis: [
-          {
-            label: 'Potensi Dana / Bulan',
-            value: formatRupiah(overallMetrics.potensiPerBulanRp),
-            accent: 'teal',
-          },
-          {
-            label: 'Donatur Tetap Aktif',
-            value: `${overallMetrics.activeCount} donatur`,
-            sublabel: `Dari ${overallMetrics.totalDonatur} total`,
-            accent: 'emerald',
-          },
-          {
-            label: 'Rata-rata Komitmen',
-            value: formatRupiah(overallMetrics.rataRataKomitmenRp),
-            sublabel: 'Per donatur aktif / bulan',
-            accent: 'sky',
-          },
-        ],
-        sectionHeading: 'Kontribusi Potensi Terbesar per Nominal Komitmen (Donatur Aktif)',
-        items: topTiers.map((t) => ({
-          label: formatRupiah(t.nominal),
-          sublabel: `${t.count} donatur aktif`,
-          value: t.subtotal,
-          valueText: formatRupiah(t.subtotal),
-          secondaryText: `${
-            overallMetrics.potensiPerBulanRp > 0
-              ? ((t.subtotal / overallMetrics.potensiPerBulanRp) * 100).toFixed(1)
-              : '0.0'
-          }% dari total`,
-          color: '#0D9488',
-        })),
-        emptyText: 'Belum ada donatur tetap aktif.',
-      },
-    };
-  };
-
-  const buildDonaturAktifCardReport = (): DashboardReportBundle => {
-    const belumGender = Math.max(
-      0,
-      overallMetrics.totalDonatur - overallMetrics.lakiCount - overallMetrics.perempuanCount
-    );
-    const title = `Rekap Donatur Tetap Aktif (${monthLabel})`;
-    const lines = [
-      `*[${brandName}] ${title}*`,
-      `Dicetak: ${formatNowIndoStamp()}`,
-      '',
-      `• Total Donatur Tetap Terdaftar: *${overallMetrics.totalDonatur} donatur*`,
-      `• Status Aktif: *${overallMetrics.activeCount} donatur*`,
-      `• Status Non Aktif: *${overallMetrics.nonAktifCount} donatur*`,
-      `• Pendaftar Baru (${monthLabel}): *+${monthlyMetrics.donaturBaruBulanIni} donatur*`,
-      `• Gender: Laki-laki ${overallMetrics.lakiCount} · Perempuan ${overallMetrics.perempuanCount}${belumGender > 0 ? ` · Belum diisi ${belumGender}` : ''}`,
-      `• Grup WA Donatur: *${overallMetrics.grupJoinedCount}/${overallMetrics.grupMinatCount}* sudah bergabung`,
-    ];
-
-    return {
-      title,
-      fileName: `Donatur_Tetap_Aktif_${selectedMonth}`,
-      messageText: lines.join('\n'),
-      graphicSpec: {
-        kind: 'donutBreakdown',
-        brandName,
-        title,
-        subtitle: `Status keaktifan, gender, dan keikutsertaan Grup WA donatur tetap per ${monthLabel}`,
-        filterBadge: `Periode: ${monthLabel}`,
-        kpis: [
-          { label: 'Donatur Aktif', value: `${overallMetrics.activeCount}`, accent: 'emerald' },
-          { label: 'Non Aktif', value: `${overallMetrics.nonAktifCount}`, accent: 'slate' },
-          {
-            label: `Baru (${formatBulanShortLabel(selectedMonth)})`,
-            value: `+${monthlyMetrics.donaturBaruBulanIni}`,
-            accent: 'teal',
-          },
-          {
-            label: 'Grup WA',
-            value: `${overallMetrics.grupJoinedCount}/${overallMetrics.grupMinatCount}`,
-            accent: 'sky',
-          },
-        ],
-        centerTitle: 'TOTAL TERDAFTAR',
-        centerValue: `${overallMetrics.totalDonatur}`,
-        centerSublabel: `${overallMetrics.activeCount} Aktif`,
-        segments: [
-          {
-            label: 'Donatur Tetap Aktif',
-            value: overallMetrics.activeCount,
-            valueText: `${overallMetrics.activeCount} donatur`,
-            sublabel: `Potensi ${formatRupiah(overallMetrics.potensiPerBulanRp)}/bln`,
-            color: '#10B981',
-          },
-          {
-            label: 'Donatur Tetap Non Aktif',
-            value: overallMetrics.nonAktifCount,
-            valueText: `${overallMetrics.nonAktifCount} donatur`,
-            sublabel: 'Sedang tidak aktif / jeda',
-            color: '#94A3B8',
-          },
-        ],
-        extraBarsHeading: 'Komposisi Gender & Grup WhatsApp',
-        extraBars: [
-          {
-            label: 'Laki-laki',
-            value: overallMetrics.lakiCount,
-            valueText: `${overallMetrics.lakiCount} donatur`,
-            color: '#059669',
-          },
-          {
-            label: 'Perempuan',
-            value: overallMetrics.perempuanCount,
-            valueText: `${overallMetrics.perempuanCount} donatur`,
-            color: '#0EA5E9',
-          },
-          {
-            label: 'Sudah Bergabung Grup WA',
-            sublabel: `Dari ${overallMetrics.grupMinatCount} donatur yang berminat`,
-            value: overallMetrics.grupJoinedCount,
-            valueText: `${overallMetrics.grupJoinedCount} donatur`,
-            color: '#0D9488',
-          },
-        ],
-      },
-    };
-  };
-
-  const buildDonasiMasukCardReport = (): DashboardReportBundle => {
-    const tambahanTotal =
-      monthlyMetrics.totalDonasiUmumValidRp + monthlyMetrics.totalInsidentilValidRp;
-    const realisasiPct =
-      overallMetrics.potensiPerBulanRp > 0
-        ? Math.round((monthlyMetrics.totalValidRp / overallMetrics.potensiPerBulanRp) * 1000) / 10
-        : 0;
-    const title = `Rekap Donasi Masuk — ${monthLabel}`;
-    const lines = [
-      `*[${brandName}] ${title}*`,
-      `Dicetak: ${formatNowIndoStamp()}`,
-      '',
-      `• Total Donasi Valid Masuk: *${formatRupiah(monthlyMetrics.totalValidRp)}* (${monthlyMetrics.validCount} transaksi)`,
-      `  ↳ Komitmen Donatur Tetap: *${formatRupiah(monthlyMetrics.totalKomitmenValidRp)}*`,
-      `  ↳ Donasi Umum (Kelebihan Tetap): *${formatRupiah(monthlyMetrics.totalDonasiUmumValidRp)}*`,
-      `  ↳ Donatur Insidentil: *${formatRupiah(monthlyMetrics.totalInsidentilValidRp)}*`,
-      `• Menunggu Verifikasi (Pending): *${formatRupiah(monthlyMetrics.totalPendingRp)}* (${monthlyMetrics.pendingCount} trx)`,
-      `• Target Potensi / Bulan: ${formatRupiah(overallMetrics.potensiPerBulanRp)} (Realisasi ${realisasiPct.toFixed(1)}%)`,
-    ];
-
-    return {
-      title,
-      fileName: `Donasi_Masuk_${selectedMonth}`,
-      messageText: lines.join('\n'),
-      graphicSpec: {
-        kind: 'horizontalBars',
-        brandName,
-        title,
-        subtitle: `Rincian pemasukan donasi valid, komitmen tetap, umum & insidentil, serta pending periode ${monthLabel}`,
-        filterBadge: `Periode: ${monthLabel} · Realisasi ${realisasiPct.toFixed(1)}%`,
-        kpis: [
-          {
-            label: 'Total Valid Masuk',
-            value: formatRupiah(monthlyMetrics.totalValidRp),
-            sublabel: `${monthlyMetrics.validCount} transaksi valid`,
-            accent: 'emerald',
-          },
-          {
-            label: 'Komitmen Tetap',
-            value: formatRupiah(monthlyMetrics.totalKomitmenValidRp),
-            accent: 'teal',
-          },
-          {
-            label: 'Umum & Insidentil',
-            value: formatRupiah(tambahanTotal),
-            sublabel: `Umum ${formatRupiah(monthlyMetrics.totalDonasiUmumValidRp)}`,
-            accent: 'sky',
-          },
-          {
-            label: 'Pending Verifikasi',
-            value: formatRupiah(monthlyMetrics.totalPendingRp),
-            sublabel: `${monthlyMetrics.pendingCount} transaksi`,
-            accent: 'amber',
-          },
-        ],
-        sectionHeading: `Perbandingan Target & Realisasi Dana (${monthLabel})`,
-        items: [
-          {
-            label: 'Target Potensi Komitmen Aktif',
-            sublabel: `${overallMetrics.activeCount} donatur aktif`,
-            value: overallMetrics.potensiPerBulanRp,
-            valueText: formatRupiah(overallMetrics.potensiPerBulanRp),
-            color: '#94A3B8',
-          },
-          {
-            label: 'Total Donasi Valid Masuk',
-            sublabel: `${monthlyMetrics.validCount} transaksi terverifikasi`,
-            value: monthlyMetrics.totalValidRp,
-            valueText: formatRupiah(monthlyMetrics.totalValidRp),
-            secondaryText: `${realisasiPct.toFixed(1)}% dari target`,
-            color: '#10B981',
-          },
-          {
-            label: 'Porsi Komitmen Donatur Tetap',
-            value: monthlyMetrics.totalKomitmenValidRp,
-            valueText: formatRupiah(monthlyMetrics.totalKomitmenValidRp),
-            color: '#0D9488',
-          },
-          {
-            label: 'Donasi Umum (Kelebihan Tetap)',
-            value: monthlyMetrics.totalDonasiUmumValidRp,
-            valueText: formatRupiah(monthlyMetrics.totalDonasiUmumValidRp),
-            color: '#0EA5E9',
-          },
-          {
-            label: 'Donatur Insidentil',
-            value: monthlyMetrics.totalInsidentilValidRp,
-            valueText: formatRupiah(monthlyMetrics.totalInsidentilValidRp),
-            color: '#6366F1',
-          },
-          {
-            label: 'Menunggu Verifikasi (Pending)',
-            sublabel: `${monthlyMetrics.pendingCount} transaksi belum diverifikasi`,
-            value: monthlyMetrics.totalPendingRp,
-            valueText: formatRupiah(monthlyMetrics.totalPendingRp),
-            color: '#F59E0B',
-          },
-        ],
-      },
-    };
-  };
-
-  const buildOrangBerdonasiCardReport = (): DashboardReportBundle => {
-    const belumLunas = Math.max(0, monthlyMetrics.activeCount - monthlyMetrics.lunasActiveCount);
-    const title = `Orang Berdonasi & Kepatuhan — ${monthLabel}`;
-    const lines = [
-      `*[${brandName}] ${title}*`,
-      `Dicetak: ${formatNowIndoStamp()}`,
-      '',
-      `• Total Orang Berdonasi (${monthLabel}): *${monthlyMetrics.uniqueDonorsMonthCount} orang*`,
-      `  ↳ Donatur Tetap: *${monthlyMetrics.uniqueTetapMonthCount} orang*`,
-      `  ↳ Donatur Insidentil: *${monthlyMetrics.uniqueInsidentilMonthCount} orang*`,
-      `• Kepatuhan Donatur Tetap Aktif: *${monthlyMetrics.compliancePct.toFixed(1)}%* (${monthlyMetrics.lunasActiveCount} lunas dari ${monthlyMetrics.activeCount} aktif)`,
-      `• Donatur Aktif Belum Lunas: *${belumLunas} donatur*`,
-    ];
-
-    return {
-      title,
-      fileName: `Orang_Berdonasi_Kepatuhan_${selectedMonth}`,
-      messageText: lines.join('\n'),
-      graphicSpec: {
-        kind: 'donutBreakdown',
-        brandName,
-        title,
-        subtitle: `Tingkat kepatuhan donatur tetap aktif serta partisipasi donatur insidentil periode ${monthLabel}`,
-        filterBadge: `Periode: ${monthLabel} · Kepatuhan ${monthlyMetrics.compliancePct.toFixed(1)}%`,
-        kpis: [
-          {
-            label: 'Total Orang Berdonasi',
-            value: `${monthlyMetrics.uniqueDonorsMonthCount} orang`,
-            accent: 'sky',
-          },
-          {
-            label: 'Donatur Tetap Lunas',
-            value: `${monthlyMetrics.lunasActiveCount}/${monthlyMetrics.activeCount}`,
-            sublabel: `Kepatuhan ${monthlyMetrics.compliancePct.toFixed(1)}%`,
-            accent: 'emerald',
-          },
-          {
-            label: 'Donatur Insidentil',
-            value: `${monthlyMetrics.uniqueInsidentilMonthCount} orang`,
-            accent: 'teal',
-          },
-          {
-            label: 'Aktif Belum Lunas',
-            value: `${belumLunas} donatur`,
-            accent: 'amber',
-          },
-        ],
-        centerTitle: 'KEPATUHAN',
-        centerValue: `${monthlyMetrics.compliancePct.toFixed(1)}%`,
-        centerSublabel: `${monthlyMetrics.uniqueDonorsMonthCount} org berdonasi`,
-        segments: [
-          {
-            label: 'Donatur Tetap Aktif Lunas',
-            value: monthlyMetrics.lunasActiveCount,
-            valueText: `${monthlyMetrics.lunasActiveCount} orang`,
-            sublabel: `Dari ${monthlyMetrics.activeCount} donatur aktif`,
-            color: '#10B981',
-          },
-          {
-            label: 'Donatur Tetap Aktif Belum Lunas',
-            value: belumLunas,
-            valueText: `${belumLunas} orang`,
-            sublabel: 'Belum terverifikasi valid bulan ini',
-            color: '#CBD5E1',
-          },
-          {
-            label: 'Donatur Insidentil Berdonasi',
-            value: monthlyMetrics.uniqueInsidentilMonthCount,
-            valueText: `${monthlyMetrics.uniqueInsidentilMonthCount} orang`,
-            sublabel: 'Donatur di luar daftar tetap',
-            color: '#0EA5E9',
-          },
-        ],
-      },
-    };
-  };
-
-  const buildAkumulasiReport = (): DashboardReportBundle => {
-    const title = 'Rekap Akumulasi Seluruh Periode';
-    const lines = [
-      `*[${brandName}] ${title}*`,
-      `Dicetak: ${formatNowIndoStamp()}`,
-      '',
-      `• Total Donasi Valid Masuk: *${formatRupiah(overallMetrics.totalValidRp)}* (${overallMetrics.validCount} transaksi)`,
-      `  ↳ Komitmen Donatur Tetap: *${formatRupiah(overallMetrics.totalKomitmenValidRp)}*`,
-      `  ↳ Donasi Umum (Kelebihan Tetap): *${formatRupiah(overallMetrics.totalDonasiUmumValidRp)}*`,
-      `  ↳ Donatur Insidentil: *${formatRupiah(overallMetrics.totalInsidentilValidRp)}*`,
-      `• Total Orang Berdonasi (Unik): *${overallMetrics.uniquePeopleAllCount} orang* (${overallMetrics.uniqueTetapAllCount} Tetap · ${overallMetrics.uniqueInsidentilAllCount} Insidentil)`,
-      `• Donatur Tetap Terdaftar: *${overallMetrics.totalDonatur}* (${overallMetrics.activeCount} Aktif · ${overallMetrics.nonAktifCount} Non Aktif)`,
-      `• Potensi Komitmen / Bulan: *${formatRupiah(overallMetrics.potensiPerBulanRp)}*`,
-      `• Grup WA Donatur: *${overallMetrics.grupJoinedCount}/${overallMetrics.grupMinatCount}* bergabung`,
-      ...(overallMetrics.pendingCount > 0
-        ? [`• Menunggu Verifikasi (Semua Periode): *${overallMetrics.pendingCount} transaksi*`]
-        : []),
-    ];
-
-    return {
-      title,
-      fileName: `Akumulasi_Seluruh_Periode`,
-      messageText: lines.join('\n'),
-      graphicSpec: {
-        kind: 'donutBreakdown',
-        brandName,
-        title,
-        subtitle: 'Akumulasi total dana valid, partisipasi donatur, dan keanggotaan Grup WA sepanjang waktu',
-        filterBadge: 'Cakupan: Seluruh Periode',
-        kpis: [
-          {
-            label: 'Total Valid Keseluruhan',
-            value: formatRupiah(overallMetrics.totalValidRp),
-            sublabel: `${overallMetrics.validCount} transaksi valid`,
-            accent: 'emerald',
-          },
-          {
-            label: 'Orang Berdonasi',
-            value: `${overallMetrics.uniquePeopleAllCount} orang`,
-            sublabel: `${overallMetrics.uniqueTetapAllCount} Tetap · ${overallMetrics.uniqueInsidentilAllCount} Insid`,
-            accent: 'sky',
-          },
-          {
-            label: 'Donatur Tetap Aktif',
-            value: `${overallMetrics.activeCount} / ${overallMetrics.totalDonatur}`,
-            sublabel: `Potensi ${formatRupiah(overallMetrics.potensiPerBulanRp)}/bln`,
-            accent: 'teal',
-          },
-          {
-            label: 'Grup WA & Pending',
-            value: `${overallMetrics.grupJoinedCount}/${overallMetrics.grupMinatCount} Grup`,
-            sublabel: `${overallMetrics.pendingCount} trx pending`,
-            accent: 'amber',
-          },
-        ],
-        centerTitle: 'TOTAL VALID',
-        centerValue: formatRupiah(overallMetrics.totalValidRp),
-        centerSublabel: `${overallMetrics.validCount} transaksi`,
-        segments: [
-          {
-            label: 'Komitmen Donatur Tetap',
-            value: overallMetrics.totalKomitmenValidRp,
-            valueText: formatRupiah(overallMetrics.totalKomitmenValidRp),
-            color: '#10B981',
-          },
-          {
-            label: 'Donasi Umum (Kelebihan Tetap)',
-            value: overallMetrics.totalDonasiUmumValidRp,
-            valueText: formatRupiah(overallMetrics.totalDonasiUmumValidRp),
-            color: '#0EA5E9',
-          },
-          {
-            label: 'Donatur Insidentil',
-            value: overallMetrics.totalInsidentilValidRp,
-            valueText: formatRupiah(overallMetrics.totalInsidentilValidRp),
-            color: '#6366F1',
-          },
-        ],
-        extraBarsHeading: 'Ringkasan Donatur & Partisipasi Keseluruhan',
-        extraBars: [
-          {
-            label: 'Donatur Tetap Aktif',
-            value: overallMetrics.activeCount,
-            valueText: `${overallMetrics.activeCount} donatur`,
-            secondaryText: `${overallMetrics.nonAktifCount} Non Aktif`,
-            color: '#10B981',
-          },
-          {
-            label: 'Orang Berdonasi (Tetap)',
-            value: overallMetrics.uniqueTetapAllCount,
-            valueText: `${overallMetrics.uniqueTetapAllCount} orang`,
-            color: '#0D9488',
-          },
-          {
-            label: 'Orang Berdonasi (Insidentil)',
-            value: overallMetrics.uniqueInsidentilAllCount,
-            valueText: `${overallMetrics.uniqueInsidentilAllCount} orang`,
-            color: '#0EA5E9',
-          },
-        ],
-      },
-    };
-  };
-
-  const buildJenisDonaturReport = (scope: 'bulan' | 'semua'): DashboardReportBundle => {
-    const isBulan = scope === 'bulan';
-    const scopeLabel = isBulan ? `Periode ${monthLabel}` : 'Seluruh Periode';
-    const tetapBerdonasi = isBulan
-      ? monthlyMetrics.uniqueTetapMonthCount
-      : overallMetrics.uniqueTetapAllCount;
-    const insidBerdonasi = isBulan
-      ? monthlyMetrics.uniqueInsidentilMonthCount
-      : overallMetrics.uniqueInsidentilAllCount;
-    const totalBerdonasi = tetapBerdonasi + insidBerdonasi;
-    const belumGender = Math.max(
-      0,
-      overallMetrics.totalDonatur - overallMetrics.lakiCount - overallMetrics.perempuanCount
-    );
-    const title = `Rekap Jumlah Donatur & Jenisnya — ${scopeLabel}`;
-
-    const lines = [
-      `*[${brandName}] ${title}*`,
-      `Dicetak: ${formatNowIndoStamp()}`,
-      '',
-      `*1. Basis Donatur Tetap Terdaftar:*`,
-      `• Total Terdaftar: *${overallMetrics.totalDonatur} donatur*`,
-      `• Donatur Tetap Aktif: *${overallMetrics.activeCount} donatur*`,
-      `• Donatur Tetap Non Aktif: *${overallMetrics.nonAktifCount} donatur*`,
-      ...(isBulan ? [`• Donatur Baru (${monthLabel}): *+${monthlyMetrics.donaturBaruBulanIni} donatur*`] : []),
-      '',
-      `*2. Partisipasi Berdonasi (${scopeLabel}):*`,
-      `• Total Orang Berdonasi: *${totalBerdonasi} orang*`,
-      `• Jenis Donatur Tetap: *${tetapBerdonasi} orang*`,
-      `• Jenis Donatur Insidentil: *${insidBerdonasi} orang*`,
-      ...(isBulan
-        ? [`• Kepatuhan Donatur Aktif: *${monthlyMetrics.compliancePct.toFixed(1)}%* (${monthlyMetrics.lunasActiveCount}/${monthlyMetrics.activeCount})`]
-        : []),
-      '',
-      `*3. Gender & Grup WA Donatur Tetap:*`,
-      `• Laki-laki: *${overallMetrics.lakiCount}* · Perempuan: *${overallMetrics.perempuanCount}*${belumGender > 0 ? ` · Belum diisi: ${belumGender}` : ''}`,
-      `• Grup WA: *${overallMetrics.grupJoinedCount}* sudah bergabung dari *${overallMetrics.grupMinatCount}* yang berminat`,
-    ];
-
-    return {
-      title,
-      fileName: `Rekap_Jumlah_Jenis_Donatur_${isBulan ? selectedMonth : 'Seluruh_Periode'}`,
-      messageText: lines.join('\n'),
-      graphicSpec: {
-        kind: 'donutBreakdown',
-        brandName,
-        title,
-        subtitle: `Rincian jumlah donatur berdasarkan jenis (Tetap vs Insidentil), status keaktifan, gender, dan Grup WA`,
-        filterBadge: `Cakupan: ${scopeLabel}`,
-        kpis: [
-          {
-            label: 'Donatur Tetap Aktif',
-            value: `${overallMetrics.activeCount}`,
-            sublabel: `${overallMetrics.nonAktifCount} Non Aktif`,
-            accent: 'emerald',
-          },
-          {
-            label: `Berdonasi (${isBulan ? formatBulanShortLabel(selectedMonth) : 'Semua'})`,
-            value: `${totalBerdonasi} orang`,
-            sublabel: `${tetapBerdonasi} Tetap · ${insidBerdonasi} Insid`,
-            accent: 'sky',
-          },
-          {
-            label: 'Laki-laki / Perempuan',
-            value: `${overallMetrics.lakiCount} / ${overallMetrics.perempuanCount}`,
-            accent: 'teal',
-          },
-          {
-            label: 'Grup WA Donatur',
-            value: `${overallMetrics.grupJoinedCount}/${overallMetrics.grupMinatCount}`,
-            sublabel: 'Sudah bergabung / minat',
-            accent: 'slate',
-          },
-        ],
-        centerTitle: isBulan ? 'BERDONASI BLN INI' : 'BERDONASI SEMUA',
-        centerValue: `${totalBerdonasi} org`,
-        centerSublabel: `${tetapBerdonasi} Tetap · ${insidBerdonasi} Insid`,
-        segments: [
-          {
-            label: `Donatur Tetap Berdonasi (${scopeLabel})`,
-            value: tetapBerdonasi,
-            valueText: `${tetapBerdonasi} orang`,
-            sublabel: isBulan
-              ? `Kepatuhan ${monthlyMetrics.compliancePct.toFixed(1)}%`
-              : 'Unik sepanjang periode',
-            color: '#10B981',
-          },
-          {
-            label: `Donatur Insidentil (${scopeLabel})`,
-            value: insidBerdonasi,
-            valueText: `${insidBerdonasi} orang`,
-            sublabel: 'Donatur di luar daftar tetap',
-            color: '#0EA5E9',
-          },
-        ],
-        extraBarsHeading: 'Rincian Status, Gender & Grup WA Donatur Tetap',
-        extraBars: [
-          {
-            label: 'Donatur Tetap Aktif',
-            value: overallMetrics.activeCount,
-            valueText: `${overallMetrics.activeCount} donatur`,
-            color: '#10B981',
-          },
-          {
-            label: 'Donatur Tetap Non Aktif',
-            value: overallMetrics.nonAktifCount,
-            valueText: `${overallMetrics.nonAktifCount} donatur`,
-            color: '#94A3B8',
-          },
-          {
-            label: 'Gender: Laki-laki',
-            value: overallMetrics.lakiCount,
-            valueText: `${overallMetrics.lakiCount} donatur`,
-            color: '#0D9488',
-          },
-          {
-            label: 'Gender: Perempuan',
-            value: overallMetrics.perempuanCount,
-            valueText: `${overallMetrics.perempuanCount} donatur`,
-            color: '#38BDF8',
-          },
-          {
-            label: 'Sudah Bergabung Grup WA',
-            sublabel: `Dari ${overallMetrics.grupMinatCount} berminat`,
-            value: overallMetrics.grupJoinedCount,
-            valueText: `${overallMetrics.grupJoinedCount} donatur`,
-            color: '#6366F1',
-          },
-        ],
-      },
-    };
-  };
-
   const buildKomitmenReport = (): DashboardReportBundle => {
     const title = `Rekap Komitmen Donasi Berdasarkan Nominal (Status: ${tierStatusFilter})`;
     const nonZeroRows = commitmentBreakdown.rows.filter((r) => r.count > 0);
@@ -1437,23 +889,294 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
     };
   };
 
-  const buildActiveSubtabReport = (): DashboardReportBundle => {
-    if (activeView === 'komitmen') return buildKomitmenReport();
-    if (activeView === 'wilayah') return buildWilayahReport();
-    if (activeView === 'semua') {
-      return buildExecutiveAllReport(`Semua Rekap Dashboard — ${monthLabel}`);
-    }
-    return buildExecutiveAllReport(`Ringkasan Grafik & Pertambahan — ${monthLabel}`);
+  const todayIso = getTodayIsoDate();
+
+  const todayStats = useMemo(() => {
+    let danaValidHariIni = 0;
+    let trxHariIni = 0;
+    transaksiList.forEach((t) => {
+      if (t.statusVerifikasi !== 'Valid') return;
+      const confDate = extractIsoDateFromDateStr(t.waktuInput) || extractIsoDateFromDateStr(t.tanggalTransfer);
+      if (confDate === todayIso) {
+        danaValidHariIni += t.nominalTransfer;
+        trxHariIni += 1;
+      }
+    });
+    let donaturBaruHariIni = 0;
+    donaturList.forEach((d) => {
+      if (extractIsoDateFromDateStr(d.tanggalDaftar) === todayIso) {
+        donaturBaruHariIni += 1;
+      }
+    });
+    return { danaValidHariIni, trxHariIni, donaturBaruHariIni };
+  }, [transaksiList, donaturList, todayIso]);
+
+  const baseTemplateContext = useMemo<ReportTemplateContext>(() => {
+    return {
+      lembaga: brandName,
+      judul: REPORT_TYPE_MAP.ringkasan_utama.defaultTitle,
+      periode: monthLabel,
+      tanggalHariIni: formatTanggalIndo(todayIso),
+      waktuCetak: formatNowIndoStamp(),
+      danaValidHariIni: formatRupiah(todayStats.danaValidHariIni),
+      trxHariIni: String(todayStats.trxHariIni),
+      donaturBaruHariIni: String(todayStats.donaturBaruHariIni),
+      totalValidBulan: formatRupiah(monthlyMetrics.totalValidRp),
+      validTetapBulan: formatRupiah(monthlyMetrics.totalKomitmenValidRp),
+      validTambahanBulan: formatRupiah(
+        monthlyMetrics.totalDonasiUmumValidRp + monthlyMetrics.totalInsidentilValidRp
+      ),
+      jumlahTrxBulan: String(monthlyMetrics.validCount),
+      pendingBulan: `${monthlyMetrics.pendingCount} trx (${formatRupiah(monthlyMetrics.totalPendingRp)})`,
+      donaturAktif: String(overallMetrics.activeCount),
+      totalDonatur: String(overallMetrics.totalDonatur),
+      donaturBaruBulan: String(monthlyMetrics.donaturBaruBulanIni),
+      potensiBulanan: formatRupiah(overallMetrics.potensiPerBulanRp),
+      kepatuhanPct: `${monthlyMetrics.compliancePct.toFixed(1)}%`,
+      orangBerdonasiBulan: String(monthlyMetrics.uniqueDonorsMonthCount),
+      totalValidSemua: formatRupiah(overallMetrics.totalValidRp),
+      jumlahTrxSemua: String(overallMetrics.validCount),
+      sudahGrupWa: String(overallMetrics.grupJoinedCount),
+      belumGrupWa: String(Math.max(0, overallMetrics.totalDonatur - overallMetrics.grupJoinedCount)),
+      rincian: '-',
+      linkAdmin: 'https://dakwahpelosok.web.id/#/admin',
+    };
+  }, [brandName, monthLabel, todayIso, todayStats, monthlyMetrics, overallMetrics]);
+
+  const buildCoreDanaMasukReport = (): DashboardReportBundle => {
+    const now = new Date();
+    const byDate: Record<string, { rp: number; count: number }> = {};
+    transaksiList.forEach((t) => {
+      if (t.statusVerifikasi !== 'Valid') return;
+      const confDate =
+        extractIsoDateFromDateStr(t.waktuInput) || extractIsoDateFromDateStr(t.tanggalTransfer);
+      if (!confDate) return;
+      if (!byDate[confDate]) byDate[confDate] = { rp: 0, count: 0 };
+      byDate[confDate].rp += t.nominalTransfer;
+      byDate[confDate].count += 1;
+    });
+
+    let running = 0;
+    const pts = Array.from({ length: 14 }, (_, idx) => {
+      const dt = new Date(now.getTime() - (13 - idx) * 86400000);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      const iso = `${y}-${m}-${d}`;
+      const rp = byDate[iso]?.rp || 0;
+      running += rp;
+      return {
+        iso,
+        shortLabel: `${d}/${m}`,
+        fullLabel: formatTanggalIndo(iso),
+        donaturBaru: rp,
+        kumulatifTotal: running,
+      };
+    });
+
+    const rincian = pts
+      .slice(-7)
+      .map((p) => `• ${p.shortLabel}: *${formatRupiah(p.donaturBaru)}*`)
+      .join('\n');
+    const title = REPORT_TYPE_MAP.dana_masuk.defaultTitle;
+    const messageText = renderReportTemplate(savedReportTemplates.dana_masuk, 'dana_masuk', {
+      ...baseTemplateContext,
+      judul: title,
+      periode: '14 Hari Terakhir (Tgl Konfirmasi)',
+      rincian: rincian || '-',
+    });
+
+    return {
+      title,
+      fileName: `Rekap_Dana_Masuk_Valid_${todayIso}`,
+      messageText,
+      graphicSpec: {
+        kind: 'growth',
+        brandName,
+        title,
+        subtitle: 'Dana terverifikasi valid 14 hari terakhir berdasarkan tanggal konfirmasi',
+        filterBadge: '14 Hari Terakhir · Valid',
+        leftAxisLabel: 'Dana Valid Harian',
+        rightAxisLabel: 'Akumulasi 14 Hari',
+        valueFormat: 'currency',
+        points: pts,
+        kpis: [
+          { label: 'Hari Ini', value: formatRupiah(todayStats.danaValidHariIni), accent: 'emerald' },
+          { label: 'Total 14 Hari', value: formatRupiah(running), accent: 'teal' },
+          { label: `Valid ${formatBulanShortLabel(selectedMonth)}`, value: formatRupiah(monthlyMetrics.totalValidRp), accent: 'sky' },
+          { label: 'Akumulasi Semua', value: formatRupiah(overallMetrics.totalValidRp), accent: 'slate' },
+        ],
+        footerNote: `Acuan tanggal konfirmasi · Dicetak ${formatNowIndoStamp()}`,
+      },
+    };
   };
 
-  const activeSubtabLabel =
-    activeView === 'grafik'
-      ? 'Grafik & Pertambahan'
-      : activeView === 'komitmen'
-      ? `Komitmen (${tierStatusFilter})`
-      : activeView === 'wilayah'
-      ? `Wilayah (${summaryTab === 'pulau' ? 'Pulau' : summaryTab === 'provinsi' ? 'Provinsi' : 'Kab/Kota'})`
-      : 'Semua Rekap';
+  const buildCorePertambahanReport = (): DashboardReportBundle => {
+    const now = new Date();
+    const byDate: Record<string, number> = {};
+    donaturList.forEach((d) => {
+      const iso = extractIsoDateFromDateStr(d.tanggalDaftar);
+      if (iso) byDate[iso] = (byDate[iso] || 0) + 1;
+    });
+    const firstDt = new Date(now.getTime() - 13 * 86400000);
+    const firstIso = `${firstDt.getFullYear()}-${String(firstDt.getMonth() + 1).padStart(2, '0')}-${String(firstDt.getDate()).padStart(2, '0')}`;
+    let running = donaturList.filter((d) => {
+      const iso = extractIsoDateFromDateStr(d.tanggalDaftar);
+      return !iso || iso < firstIso;
+    }).length;
+    let total14 = 0;
+    const pts = Array.from({ length: 14 }, (_, idx) => {
+      const dt = new Date(now.getTime() - (13 - idx) * 86400000);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      const iso = `${y}-${m}-${d}`;
+      const baru = byDate[iso] || 0;
+      total14 += baru;
+      running += baru;
+      return {
+        shortLabel: `${d}/${m}`,
+        fullLabel: formatTanggalIndo(iso),
+        donaturBaru: baru,
+        kumulatifTotal: running,
+      };
+    });
+
+    const rincian = pts
+      .slice(-7)
+      .map((p) => `• ${p.shortLabel}: *+${p.donaturBaru} donatur* (Total ${p.kumulatifTotal})`)
+      .join('\n');
+    const title = REPORT_TYPE_MAP.pertambahan_donatur.defaultTitle;
+    const messageText = renderReportTemplate(
+      savedReportTemplates.pertambahan_donatur,
+      'pertambahan_donatur',
+      {
+        ...baseTemplateContext,
+        judul: title,
+        periode: '14 Hari Terakhir',
+        rincian: rincian || '-',
+      }
+    );
+
+    return {
+      title,
+      fileName: `Rekap_Pertambahan_Donatur_${todayIso}`,
+      messageText,
+      graphicSpec: {
+        kind: 'growth',
+        brandName,
+        title,
+        subtitle: 'Pendaftaran donatur tetap baru dan akumulasi total 14 hari terakhir',
+        filterBadge: '14 Hari Terakhir',
+        leftAxisLabel: 'Donatur Baru',
+        rightAxisLabel: 'Akumulasi Total',
+        valueFormat: 'count',
+        points: pts,
+        kpis: [
+          { label: 'Baru Hari Ini', value: `+${todayStats.donaturBaruHariIni}`, accent: 'emerald' },
+          { label: 'Baru 14 Hari', value: `+${total14}`, accent: 'teal' },
+          { label: 'Donatur Aktif', value: `${overallMetrics.activeCount}/${overallMetrics.totalDonatur}`, accent: 'sky' },
+          { label: 'Potensi / Bln', value: formatRupiah(overallMetrics.potensiPerBulanRp), accent: 'slate' },
+        ],
+        footerNote: `Pertambahan 14 hari terakhir · Dicetak ${formatNowIndoStamp()}`,
+      },
+    };
+  };
+
+  const buildCoreRingkasanReport = (): DashboardReportBundle => {
+    const exec = buildExecutiveAllReport(REPORT_TYPE_MAP.ringkasan_utama.defaultTitle);
+    const messageText = renderReportTemplate(
+      savedReportTemplates.ringkasan_utama,
+      'ringkasan_utama',
+      {
+        ...baseTemplateContext,
+        judul: REPORT_TYPE_MAP.ringkasan_utama.defaultTitle,
+        periode: monthLabel,
+      }
+    );
+    return {
+      ...exec,
+      messageText,
+    };
+  };
+
+  const buildCoreKomitmenReport = (): DashboardReportBundle => {
+    const base = buildKomitmenReport();
+    const topNominal = [...commitmentBreakdown.rows]
+      .filter((r) => r.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+    const rincian =
+      topNominal.length > 0
+        ? topNominal
+            .map(
+              (r, i) =>
+                `${i + 1}. ${r.label}: *${r.count} donatur* (${formatRupiah(r.subtotalRp)}/bln)`
+            )
+            .join('\n')
+        : '-';
+    const messageText = renderReportTemplate(
+      savedReportTemplates.komitmen_nominal,
+      'komitmen_nominal',
+      {
+        ...baseTemplateContext,
+        judul: REPORT_TYPE_MAP.komitmen_nominal.defaultTitle,
+        periode: `Status ${tierStatusFilter}`,
+        rincian,
+      }
+    );
+    return {
+      ...base,
+      messageText,
+    };
+  };
+
+  const buildCoreWilayahReport = (): DashboardReportBundle => {
+    const base = buildWilayahReport();
+    const wilayahLabel =
+      summaryTab === 'pulau' ? 'Pulau' : summaryTab === 'provinsi' ? 'Provinsi' : 'Kab/Kota';
+    const topWilayah = summaryRows.slice(0, 10);
+    const rincian =
+      topWilayah.length > 0
+        ? topWilayah
+            .map(
+              (r, i) =>
+                `${i + 1}. ${r.label}: *${r.activeCount} aktif* · Valid ${formatRupiah(r.validBulanRp)}`
+            )
+            .join('\n')
+        : '-';
+    const messageText = renderReportTemplate(
+      savedReportTemplates.sebaran_wilayah,
+      'sebaran_wilayah',
+      {
+        ...baseTemplateContext,
+        judul: REPORT_TYPE_MAP.sebaran_wilayah.defaultTitle,
+        periode: `${wilayahLabel} · ${monthLabel}`,
+        rincian,
+      }
+    );
+    return {
+      ...base,
+      messageText,
+    };
+  };
+
+  const coreReportBuilders: Record<ReportTypeKey, () => DashboardReportBundle> = {
+    ringkasan_utama: buildCoreRingkasanReport,
+    dana_masuk: buildCoreDanaMasukReport,
+    pertambahan_donatur: buildCorePertambahanReport,
+    komitmen_nominal: buildCoreKomitmenReport,
+    sebaran_wilayah: buildCoreWilayahReport,
+  };
+
+  const openReportCenter = (
+    tab: 'send' | 'auto' | 'templates' = 'send',
+    type: ReportTypeKey = 'ringkasan_utama'
+  ) => {
+    setReportCenterTab(tab);
+    setReportCenterType(type);
+    setReportCenterOpen(true);
+  };
 
   const renderKomitmenSection = () => (
     <section className="glass-surface rounded-3xl overflow-hidden">
@@ -1497,10 +1220,10 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/60 dark:border-slate-700/60">
           <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            Notifikasi Grup Admin (Komitmen Nominal · Status {tierStatusFilter}):
+            Rekap Komitmen Nominal (Status {tierStatusFilter}):
           </span>
           <DashboardReportActions
-            buildReport={buildKomitmenReport}
+            buildReport={buildCoreKomitmenReport}
             onSendAdminGroupReport={onSendAdminGroupReport}
             onNotify={onNotify}
           />
@@ -1660,16 +1383,16 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/60 dark:border-slate-700/60">
           <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            Notifikasi Grup Admin (Sebaran{' '}
+            Rekap Sebaran{' '}
             {summaryTab === 'pulau'
               ? 'Pulau'
               : summaryTab === 'provinsi'
               ? 'Provinsi'
               : 'Kabupaten / Kota'}{' '}
-            · {formatBulanLabel(selectedMonth)}):
+            ({formatBulanLabel(selectedMonth)}):
           </span>
           <DashboardReportActions
-            buildReport={buildWilayahReport}
+            buildReport={buildCoreWilayahReport}
             onSendAdminGroupReport={onSendAdminGroupReport}
             onNotify={onNotify}
           />
@@ -1844,13 +1567,32 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
             />
           </div>
           {!isLoading && (
-            <DashboardReportActions
-              buildReport={() =>
-                buildExecutiveAllReport(`Ringkasan Utama Dashboard — ${formatBulanLabel(selectedMonth)}`)
-              }
-              onSendAdminGroupReport={onSendAdminGroupReport}
-              onNotify={onNotify}
-            />
+            <>
+              <button
+                type="button"
+                onClick={() => openReportCenter('send', 'ringkasan_utama')}
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Bell className="h-3.5 w-3.5 shrink-0" />
+                <span>Kirim &amp; Jadwal Rekap</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openReportCenter('auto', autoCfg?.reportType || 'ringkasan_utama')}
+                className={`inline-flex items-center gap-1.5 rounded-2xl border px-3 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  autoCfg?.enabled
+                    ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/90 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200'
+                    : 'border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-300'
+                }`}
+                title="Pengaturan Notifikasi Rekap Otomatis Harian"
+              >
+                <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                <span className="tabular-nums">Otomatis {autoScheduleLabel}</span>
+                {autoCfg?.enabled && (
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                )}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1870,260 +1612,206 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-slate-700/70">
               {/* 1. Potensi Dana per Bulan */}
-              <div className="p-5 min-w-0 flex flex-col justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Potensi Dana / Bulan
-                  </p>
-                  <p className="mt-1.5 text-xl sm:text-2xl font-bold text-teal-800 dark:text-teal-300 tabular-nums safe-wrap">
-                    {formatRupiah(overallMetrics.potensiPerBulanRp)}
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
-                    Rata-rata {formatRupiah(overallMetrics.rataRataKomitmenRp)} / donatur aktif
-                  </p>
-                </div>
-                <DashboardReportActions
-                  variant="compact"
-                  buildReport={buildPotensiCardReport}
-                  onSendAdminGroupReport={onSendAdminGroupReport}
-                  onNotify={onNotify}
-                />
+              <div className="p-5 min-w-0">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Potensi Dana / Bulan
+                </p>
+                <p className="mt-1.5 text-xl sm:text-2xl font-bold text-teal-800 dark:text-teal-300 tabular-nums safe-wrap">
+                  {formatRupiah(overallMetrics.potensiPerBulanRp)}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
+                  Rata-rata {formatRupiah(overallMetrics.rataRataKomitmenRp)} / donatur aktif
+                </p>
               </div>
 
               {/* 2. Total Donatur Aktif */}
-              <div className="p-5 min-w-0 flex flex-col justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Donatur Tetap Aktif
-                  </p>
-                  <p className="mt-1.5 text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                    {overallMetrics.activeCount}{' '}
-                    <span className="text-xs font-semibold text-slate-400 dark:text-slate-500">
-                      / {overallMetrics.totalDonatur}
-                    </span>
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                      +{monthlyMetrics.donaturBaruBulanIni} baru
-                    </span>{' '}
-                    bulan ini · {overallMetrics.nonAktifCount} Non Aktif
-                  </p>
-                </div>
-                <DashboardReportActions
-                  variant="compact"
-                  buildReport={buildDonaturAktifCardReport}
-                  onSendAdminGroupReport={onSendAdminGroupReport}
-                  onNotify={onNotify}
-                />
+              <div className="p-5 min-w-0">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Donatur Tetap Aktif
+                </p>
+                <p className="mt-1.5 text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {overallMetrics.activeCount}{' '}
+                  <span className="text-xs font-semibold text-slate-400 dark:text-slate-500">
+                    / {overallMetrics.totalDonatur}
+                  </span>
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    +{monthlyMetrics.donaturBaruBulanIni} baru
+                  </span>{' '}
+                  bulan ini · {overallMetrics.nonAktifCount} Non Aktif
+                </p>
               </div>
 
               {/* 3. Total Donasi Masuk Bulan Ini */}
-              <div className="p-5 min-w-0 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Donasi Masuk ({formatBulanLabel(selectedMonth)})
-                    </p>
-                    {monthlyMetrics.pendingCount > 0 && (
-                      <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
-                        {monthlyMetrics.pendingCount} pending
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-xl sm:text-2xl font-bold text-emerald-800 dark:text-emerald-300 tabular-nums safe-wrap">
-                    {formatRupiah(monthlyMetrics.totalValidRp)}
+              <div className="p-5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Donasi Masuk ({formatBulanLabel(selectedMonth)})
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
-                    Tetap {formatRupiah(monthlyMetrics.totalKomitmenValidRp)} · Umum &amp; Insidentil{' '}
-                    {formatRupiah(
-                      monthlyMetrics.totalDonasiUmumValidRp + monthlyMetrics.totalInsidentilValidRp
-                    )}
-                  </p>
-                </div>
-                <DashboardReportActions
-                  variant="compact"
-                  buildReport={buildDonasiMasukCardReport}
-                  onSendAdminGroupReport={onSendAdminGroupReport}
-                  onNotify={onNotify}
-                />
-              </div>
-
-              {/* 4. Orang Berdonasi & Kepatuhan */}
-              <div className="p-5 min-w-0 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Orang Berdonasi Bulan Ini
-                    </p>
-                    <span className="text-[11px] font-bold text-sky-700 dark:text-sky-300 tabular-nums shrink-0">
-                      {monthlyMetrics.compliancePct.toFixed(1)}%
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xl sm:text-2xl font-bold text-sky-900 dark:text-sky-200 tabular-nums">
-                    {monthlyMetrics.uniqueDonorsMonthCount}{' '}
-                    <span className="text-xs font-semibold text-sky-700 dark:text-sky-400">
-                      orang
-                    </span>
-                  </p>
-                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-700/80 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-500 transition-all duration-300"
-                      style={{ width: `${Math.min(100, monthlyMetrics.compliancePct)}%` }}
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
-                    {monthlyMetrics.uniqueTetapMonthCount} Tetap ·{' '}
-                    {monthlyMetrics.uniqueInsidentilMonthCount} Insidentil
-                  </p>
-                </div>
-                <DashboardReportActions
-                  variant="compact"
-                  buildReport={buildOrangBerdonasiCardReport}
-                  onSendAdminGroupReport={onSendAdminGroupReport}
-                  onNotify={onNotify}
-                />
-              </div>
-            </div>
-
-            {/* Strip Akumulasi Keseluruhan + Notif Grup Admin + Pintasan Mutasi/Donatur */}
-            <div className="px-5 py-3.5 bg-slate-50/75 dark:bg-slate-900/55 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2.5">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                  <span className="font-bold text-slate-800 dark:text-slate-100">
-                    Akumulasi Seluruh Periode:
-                  </span>
-                  <span>
-                    Donasi Valid{' '}
-                    <strong className="text-emerald-800 dark:text-emerald-300">
-                      {formatRupiah(overallMetrics.totalValidRp)}
-                    </strong>{' '}
-                    ({overallMetrics.validCount} trx)
-                  </span>
-                  <span>
-                    Orang Berdonasi{' '}
-                    <strong className="text-sky-800 dark:text-sky-300">
-                      {overallMetrics.uniquePeopleAllCount}
-                    </strong>
-                  </span>
-                  <span>
-                    Grup WA{' '}
-                    <strong>
-                      {overallMetrics.grupJoinedCount}/{overallMetrics.grupMinatCount}
-                    </strong>
-                  </span>
-                  {overallMetrics.pendingCount > 0 && (
-                    <span className="font-semibold text-amber-700 dark:text-amber-300">
-                      {overallMetrics.pendingCount} menunggu verifikasi
+                  {monthlyMetrics.pendingCount > 0 && (
+                    <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
+                      {monthlyMetrics.pendingCount} pending
                     </span>
                   )}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onOpenMutasi('mutasi')}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <ReceiptText className="h-3.5 w-3.5 shrink-0" />
-                    <span>Mutasi Dana</span>
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenMutasi('donatur')}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-300 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Users className="h-3.5 w-3.5 shrink-0" />
-                    <span>Daftar Donatur</span>
-                  </button>
-                </div>
+                <p className="mt-1.5 text-xl sm:text-2xl font-bold text-emerald-800 dark:text-emerald-300 tabular-nums safe-wrap">
+                  {formatRupiah(monthlyMetrics.totalValidRp)}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
+                  Tetap {formatRupiah(monthlyMetrics.totalKomitmenValidRp)} · Umum &amp; Insidentil{' '}
+                  {formatRupiah(
+                    monthlyMetrics.totalDonasiUmumValidRp + monthlyMetrics.totalInsidentilValidRp
+                  )}
+                </p>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60">
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Notifikasi Akumulasi Seluruh Periode:
+              {/* 4. Orang Berdonasi & Kepatuhan */}
+              <div className="p-5 min-w-0">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Orang Berdonasi Bulan Ini
+                  </p>
+                  <span className="text-[11px] font-bold text-sky-700 dark:text-sky-300 tabular-nums shrink-0">
+                    {monthlyMetrics.compliancePct.toFixed(1)}%
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xl sm:text-2xl font-bold text-sky-900 dark:text-sky-200 tabular-nums">
+                  {monthlyMetrics.uniqueDonorsMonthCount}{' '}
+                  <span className="text-xs font-semibold text-sky-700 dark:text-sky-400">
+                    orang
+                  </span>
+                </p>
+                <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-700/80 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-500 transition-all duration-300"
+                    style={{ width: `${Math.min(100, monthlyMetrics.compliancePct)}%` }}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums safe-wrap">
+                  {monthlyMetrics.uniqueTetapMonthCount} Tetap ·{' '}
+                  {monthlyMetrics.uniqueInsidentilMonthCount} Insidentil
+                </p>
+              </div>
+            </div>
+
+            {/* Strip Akumulasi Keseluruhan + Pintasan Mutasi/Donatur */}
+            <div className="px-5 py-3.5 bg-slate-50/75 dark:bg-slate-900/55 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                <span className="font-bold text-slate-800 dark:text-slate-100">
+                  Akumulasi Seluruh Periode:
                 </span>
-                <DashboardReportActions
-                  buildReport={buildAkumulasiReport}
-                  onSendAdminGroupReport={onSendAdminGroupReport}
-                  onNotify={onNotify}
-                />
+                <span>
+                  Donasi Valid{' '}
+                  <strong className="text-emerald-800 dark:text-emerald-300">
+                    {formatRupiah(overallMetrics.totalValidRp)}
+                  </strong>{' '}
+                  ({overallMetrics.validCount} trx)
+                </span>
+                <span>
+                  Orang Berdonasi{' '}
+                  <strong className="text-sky-800 dark:text-sky-300">
+                    {overallMetrics.uniquePeopleAllCount}
+                  </strong>
+                </span>
+                <span>
+                  Grup WA{' '}
+                  <strong>
+                    {overallMetrics.grupJoinedCount}/{overallMetrics.grupMinatCount}
+                  </strong>
+                </span>
+                {overallMetrics.pendingCount > 0 && (
+                  <span className="font-semibold text-amber-700 dark:text-amber-300">
+                    {overallMetrics.pendingCount} menunggu verifikasi
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenMutasi('mutasi')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ReceiptText className="h-3.5 w-3.5 shrink-0" />
+                  <span>Mutasi Dana</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenMutasi('donatur')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-300 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Users className="h-3.5 w-3.5 shrink-0" />
+                  <span>Daftar Donatur</span>
+                </button>
               </div>
             </div>
 
             {/* Strip Rekap Jumlah & Jenis Donatur (Per Bulan / Seluruh Periode) */}
-            <div className="px-5 py-3.5 bg-white/60 dark:bg-slate-900/35 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                <span className="font-bold text-slate-800 dark:text-slate-100">
-                  Rekap Jumlah &amp; Jenis Donatur:
-                </span>
-                <div
-                  className="inline-flex items-center gap-0.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/85 p-0.5"
-                  role="group"
-                  aria-label="Pilih cakupan rekap jenis donatur"
+            <div className="px-5 py-3 bg-white/60 dark:bg-slate-900/35 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                Rekap Jumlah &amp; Jenis Donatur:
+              </span>
+              <div
+                className="inline-flex items-center gap-0.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/85 p-0.5"
+                role="group"
+                aria-label="Pilih cakupan rekap jenis donatur"
+              >
+                <button
+                  type="button"
+                  onClick={() => setDonorSummaryScope('bulan')}
+                  className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    donorSummaryScope === 'bulan'
+                      ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setDonorSummaryScope('bulan')}
-                    className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                      donorSummaryScope === 'bulan'
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {formatBulanShortLabel(selectedMonth)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDonorSummaryScope('semua')}
-                    className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                      donorSummaryScope === 'semua'
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Seluruh Periode
-                  </button>
-                </div>
-                <span>
-                  Tetap Berdonasi{' '}
-                  <strong className="text-emerald-700 dark:text-emerald-300">
-                    {donorSummaryScope === 'bulan'
-                      ? monthlyMetrics.uniqueTetapMonthCount
-                      : overallMetrics.uniqueTetapAllCount}
-                  </strong>
-                </span>
-                <span>
-                  Insidentil{' '}
-                  <strong className="text-sky-700 dark:text-sky-300">
-                    {donorSummaryScope === 'bulan'
-                      ? monthlyMetrics.uniqueInsidentilMonthCount
-                      : overallMetrics.uniqueInsidentilAllCount}
-                  </strong>
-                </span>
-                <span>
-                  Aktif <strong>{overallMetrics.activeCount}</strong> · Non Aktif{' '}
-                  <strong>{overallMetrics.nonAktifCount}</strong>
-                </span>
-                <span>
-                  L <strong>{overallMetrics.lakiCount}</strong> · P{' '}
-                  <strong>{overallMetrics.perempuanCount}</strong>
-                </span>
+                  {formatBulanShortLabel(selectedMonth)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDonorSummaryScope('semua')}
+                  className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    donorSummaryScope === 'semua'
+                      ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Seluruh Periode
+                </button>
               </div>
-
-              <DashboardReportActions
-                buildReport={() => buildJenisDonaturReport(donorSummaryScope)}
-                onSendAdminGroupReport={onSendAdminGroupReport}
-                onNotify={onNotify}
-                className="shrink-0"
-              />
+              <span>
+                Tetap Berdonasi{' '}
+                <strong className="text-emerald-700 dark:text-emerald-300">
+                  {donorSummaryScope === 'bulan'
+                    ? monthlyMetrics.uniqueTetapMonthCount
+                    : overallMetrics.uniqueTetapAllCount}
+                </strong>
+              </span>
+              <span>
+                Insidentil{' '}
+                <strong className="text-sky-700 dark:text-sky-300">
+                  {donorSummaryScope === 'bulan'
+                    ? monthlyMetrics.uniqueInsidentilMonthCount
+                    : overallMetrics.uniqueInsidentilAllCount}
+                </strong>
+              </span>
+              <span>
+                Aktif <strong>{overallMetrics.activeCount}</strong> · Non Aktif{' '}
+                <strong>{overallMetrics.nonAktifCount}</strong>
+              </span>
+              <span>
+                L <strong>{overallMetrics.lakiCount}</strong> · P{' '}
+                <strong>{overallMetrics.perempuanCount}</strong>
+              </span>
             </div>
           </>
         )}
       </section>
 
-      {/* NAVIGASI REKAP TERFOKUS (Menghindari tampilan penuh & tumpang tindih) */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      {/* NAVIGASI REKAP TERFOKUS */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           className="inline-flex flex-wrap items-center gap-1 rounded-2xl glass-surface p-1.5 w-fit"
           role="tablist"
@@ -2158,19 +1846,6 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
             );
           })}
         </div>
-
-        {!isLoading && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Subtab aktif ({activeSubtabLabel}):
-            </span>
-            <DashboardReportActions
-              buildReport={buildActiveSubtabReport}
-              onSendAdminGroupReport={onSendAdminGroupReport}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
       </div>
 
       {/* VIEWPORT REKAP AKTIF */}
@@ -2226,6 +1901,21 @@ export const TabDashboard: React.FC<TabDashboardProps> = ({
           {renderWilayahSection()}
         </div>
       )}
+
+      {/* Modal Pusat Kirim, Jadwal Otomatis 21:00, & Template Pesan Rekap */}
+      <DashboardReportCenter
+        isOpen={reportCenterOpen}
+        onClose={() => setReportCenterOpen(false)}
+        initialTab={reportCenterTab}
+        initialReportType={reportCenterType}
+        config={config}
+        reportBuilders={coreReportBuilders}
+        templateContext={baseTemplateContext}
+        onSendAdminGroupReport={onSendAdminGroupReport}
+        onSaveReportSettings={onSaveReportSettings}
+        onRunAutoReportNow={onRunAutoReportNow}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

@@ -1,11 +1,13 @@
 import {
   DEFAULT_ADMIN_AKSES,
+  DEFAULT_AUTO_REPORT_CONFIG,
   DEFAULT_CONFIG,
   DEFAULT_EMAIL_TEMPLATE_DAFTAR,
   DEFAULT_EMAIL_TEMPLATE_REMINDER,
   DEFAULT_GAS_URL,
   DEFAULT_LOGO_URL,
   DEFAULT_PANITIA,
+  DEFAULT_REPORT_TEMPLATES,
   DEFAULT_WA_FOLLOWUP_TEMPLATES,
   DEFAULT_WA_INVITE_TEMPLATES,
   DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE,
@@ -20,6 +22,7 @@ import {
   AdminSession,
   ApiResult,
   AppDataState,
+  AutoReportScheduleConfig,
   Donatur,
   DonorLookupResult,
   JapriStatEntry,
@@ -30,8 +33,12 @@ import {
   PublicBootstrapData,
   QueueStatus,
   RegisterDonaturPayload,
+  ReportTargetOption,
+  ReportTemplatesMap,
+  ReportTypeKey,
   SaveAdminAksesPayload,
   SavePengaturanPayload,
+  SaveReportSettingsPayload,
   ScheduleBroadcastItemPayload,
   ScheduledMessageItem,
   SendAdminGroupReportPayload,
@@ -203,6 +210,82 @@ export function isValidGasUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+const VALID_REPORT_TYPES: ReportTypeKey[] = [
+  'ringkasan_utama',
+  'dana_masuk',
+  'pertambahan_donatur',
+  'komitmen_nominal',
+  'sebaran_wilayah',
+];
+
+function normalizeReportTemplates(raw?: Partial<ReportTemplatesMap> | null): ReportTemplatesMap {
+  return {
+    ringkasan_utama:
+      String(raw?.ringkasan_utama || '').trim() || DEFAULT_REPORT_TEMPLATES.ringkasan_utama,
+    dana_masuk: String(raw?.dana_masuk || '').trim() || DEFAULT_REPORT_TEMPLATES.dana_masuk,
+    pertambahan_donatur:
+      String(raw?.pertambahan_donatur || '').trim() ||
+      DEFAULT_REPORT_TEMPLATES.pertambahan_donatur,
+    komitmen_nominal:
+      String(raw?.komitmen_nominal || '').trim() || DEFAULT_REPORT_TEMPLATES.komitmen_nominal,
+    sebaran_wilayah:
+      String(raw?.sebaran_wilayah || '').trim() || DEFAULT_REPORT_TEMPLATES.sebaran_wilayah,
+  };
+}
+
+function normalizeReportTargets(raw?: unknown): ReportTargetOption[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ReportTargetOption[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Partial<ReportTargetOption> | null;
+    if (!item) continue;
+    const dest = String(item.destination || '').trim();
+    if (!dest) continue;
+    const key = dest.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const kind = dest.includes('@g.us') || item.kind === 'group' ? 'group' : 'individual';
+    out.push({
+      id: String(item.id || `tgt-${i + 1}`).trim(),
+      label: String(item.label || (kind === 'group' ? 'Grup WA' : dest)).trim(),
+      destination: dest,
+      kind,
+    });
+  }
+  return out;
+}
+
+function normalizeAutoReportConfig(
+  raw?: Partial<AutoReportScheduleConfig> | null
+): AutoReportScheduleConfig {
+  const hourNum = Number(raw?.hour);
+  const minNum = Number(raw?.minute);
+  const rawType = String(raw?.reportType || '').trim() as ReportTypeKey;
+  const reportType: ReportTypeKey = VALID_REPORT_TYPES.includes(rawType)
+    ? rawType
+    : DEFAULT_AUTO_REPORT_CONFIG.reportType;
+  const rawDays = Array.isArray(raw?.days)
+    ? raw!.days.map((d) => String(d).trim()).filter(Boolean)
+    : [];
+  const days =
+    rawDays.length > 0 ? rawDays : [...DEFAULT_AUTO_REPORT_CONFIG.days];
+
+  return {
+    enabled: Boolean(raw?.enabled),
+    hour: Number.isFinite(hourNum) && hourNum >= 0 && hourNum <= 23 ? Math.floor(hourNum) : 21,
+    minute: Number.isFinite(minNum) && minNum >= 0 && minNum <= 59 ? Math.floor(minNum) : 0,
+    days,
+    reportType,
+    sendMode: raw?.sendMode === 'text' ? 'text' : 'image_caption',
+    targetDestination: String(raw?.targetDestination || '').trim(),
+    targetLabel: String(raw?.targetLabel || '').trim() || 'Grup WA Admin Utama',
+    lastRunDate: String(raw?.lastRunDate || '').trim(),
+    lastRunAt: String(raw?.lastRunAt || '').trim(),
+    lastRunStatus: String(raw?.lastRunStatus || '').trim(),
+  };
 }
 
 function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
@@ -386,6 +469,9 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
         emailTemplateDaftar: emailDaftar,
         emailTemplateReminder: emailReminder,
         emailTemplates: [emailDaftar, emailReminder],
+        reportTemplates: normalizeReportTemplates(rawCfg.reportTemplates),
+        reportTargets: normalizeReportTargets(rawCfg.reportTargets),
+        autoReportConfig: normalizeAutoReportConfig(rawCfg.autoReportConfig),
       }
     : DEFAULT_CONFIG;
 
@@ -1567,7 +1653,7 @@ export async function sendAdminGroupReport(
     return {
       status: 'error',
       message:
-        'Pengiriman notifikasi ke Grup WA Admin memerlukan koneksi layanan sinkronisasi aktif. Anda tetap dapat mengunduh grafik secara langsung.',
+        'Pengiriman notifikasi WA memerlukan koneksi layanan sinkronisasi aktif. Anda tetap dapat mengunduh grafik secara langsung.',
     };
   }
   try {
@@ -1582,7 +1668,105 @@ export async function sendAdminGroupReport(
       message:
         err instanceof Error
           ? err.message
-          : 'Gagal mengirim notifikasi laporan ke Grup WA Admin.',
+          : 'Gagal mengirim notifikasi laporan ke WhatsApp.',
+    };
+  }
+}
+
+export async function saveReportSettings(
+  gasUrl: string,
+  payload: SaveReportSettingsPayload,
+  adminToken?: string
+): Promise<ApiResult<{ config: LembagaConfig }>> {
+  const url = gasUrl.trim();
+  if (url) {
+    try {
+      const res = await callGasPost<{ config: LembagaConfig }>(url, {
+        action: 'saveReportSettings',
+        adminToken: adminToken || '',
+        ...payload,
+      });
+      if (res.status === 'success' && res.data?.config) {
+        const norm = normalizeLoadedState({ config: res.data.config });
+        return {
+          ...res,
+          data: { config: norm.config },
+        };
+      }
+      return res;
+    } catch (err) {
+      return {
+        status: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan pengaturan template & jadwal rekap.',
+      };
+    }
+  }
+
+  const state = getLocalState();
+  const nextTemplates = payload.reportTemplates
+    ? normalizeReportTemplates({
+        ...(state.config.reportTemplates || DEFAULT_REPORT_TEMPLATES),
+        ...payload.reportTemplates,
+      })
+    : normalizeReportTemplates(state.config.reportTemplates);
+  const nextTargets = Array.isArray(payload.reportTargets)
+    ? normalizeReportTargets(payload.reportTargets)
+    : normalizeReportTargets(state.config.reportTargets);
+  const nextAuto = payload.autoReportConfig
+    ? normalizeAutoReportConfig(payload.autoReportConfig)
+    : normalizeAutoReportConfig(state.config.autoReportConfig);
+
+  state.config = {
+    ...state.config,
+    reportTemplates: nextTemplates,
+    reportTargets: nextTargets,
+    autoReportConfig: nextAuto,
+  };
+  saveLocalState(state);
+  return {
+    status: 'success',
+    message: 'Pengaturan template & jadwal rekap otomatis disimpan (Mode Lokal).',
+    data: { config: state.config },
+  };
+}
+
+export async function runAutoReportNow(
+  gasUrl: string,
+  adminToken?: string,
+  overrideConfig?: Partial<AutoReportScheduleConfig>
+): Promise<ApiResult<{ detail: string; reportId?: string; config?: LembagaConfig }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'error',
+      message: 'Uji kirim rekap otomatis memerlukan koneksi server Apps Script aktif.',
+    };
+  }
+  try {
+    const res = await callGasPost<{ detail: string; reportId?: string; config?: LembagaConfig }>(
+      url,
+      {
+        action: 'runAutoReportNow',
+        adminToken: adminToken || '',
+        overrideConfig: overrideConfig || null,
+      }
+    );
+    if (res.status === 'success' && res.data?.config) {
+      const norm = normalizeLoadedState({ config: res.data.config });
+      return {
+        ...res,
+        data: { ...res.data, config: norm.config },
+      };
+    }
+    return res;
+  } catch (err) {
+    return {
+      status: 'error',
+      message:
+        err instanceof Error ? err.message : 'Gagal menjalankan kirim rekap otomatis sekarang.',
     };
   }
 }
@@ -1808,6 +1992,9 @@ export async function savePengaturan(
     emailTemplateDaftar: emailDaftar,
     emailTemplateReminder: emailReminder,
     emailTemplates: [emailDaftar, emailReminder],
+    reportTemplates: normalizeReportTemplates(state.config.reportTemplates),
+    reportTargets: normalizeReportTargets(state.config.reportTargets),
+    autoReportConfig: normalizeAutoReportConfig(state.config.autoReportConfig),
   };
   state.config = updatedConfig;
   saveLocalState(state);

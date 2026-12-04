@@ -1,4 +1,11 @@
-import { AdminAkses, EmailTemplateItem, LembagaConfig, Panitia } from './types';
+import {
+  AdminAkses,
+  AutoReportScheduleConfig,
+  EmailTemplateItem,
+  LembagaConfig,
+  Panitia,
+  ReportTemplatesMap,
+} from './types';
 
 /**
  * URL layanan sinkronisasi data default.
@@ -328,6 +335,85 @@ Saya ingin melakukan konfirmasi manual penyaluran donasi *Dakwah Pelosok*:
 
 Mohon dibantu verifikasinya ya Admin. Jazakumullahu khairan.`;
 
+export const DEFAULT_REPORT_TEMPLATES: ReportTemplatesMap = {
+  ringkasan_utama: `*{judul}*
+*{lembaga}*
+Periode: {periode} | {waktu_cetak}
+
+*Capaian Hari Ini ({tanggal_hari_ini})*
+• Dana Masuk Valid: *{dana_valid_hari_ini}* ({trx_hari_ini} trx)
+• Donatur Tetap Baru: *+{donatur_baru_hari_ini} donatur*
+
+*Rekap Bulan {periode}*
+• Dana Masuk Valid: *{total_valid_bulan}* ({jumlah_trx_bulan} trx)
+  - Donatur Tetap: {valid_tetap_bulan}
+  - Tambahan/Umum: {valid_tambahan_bulan}
+• Menunggu Verifikasi: {pending_bulan}
+• Donatur Aktif: *{donatur_aktif}* / {total_donatur} (+{donatur_baru_bulan} baru)
+• Potensi Komitmen: {potensi_bulanan}/bln
+• Kepatuhan Bayar: *{kepatuhan_pct}* ({orang_berdonasi_bulan} donatur)
+
+*Akumulasi Seluruh Periode*
+• Total Dana Valid: *{total_valid_semua}* ({jumlah_trx_semua} trx)
+• Grup WA Donatur: {sudah_grup_wa} gabung · {belum_grup_wa} belum`,
+
+  dana_masuk: `*{judul}*
+*{lembaga}*
+Filter: {periode} | {waktu_cetak}
+
+• Dana Valid Hari Ini: *{dana_valid_hari_ini}* ({trx_hari_ini} trx)
+• Dana Valid Bulan Ini: *{total_valid_bulan}* ({jumlah_trx_bulan} trx)
+• Akumulasi Dana Valid: *{total_valid_semua}*
+
+*Rincian Dana Masuk Valid (Tgl Konfirmasi):*
+{rincian}`,
+
+  pertambahan_donatur: `*{judul}*
+*{lembaga}*
+Filter: {periode} | {waktu_cetak}
+
+• Donatur Baru Hari Ini: *+{donatur_baru_hari_ini}*
+• Donatur Baru Bulan Ini: *+{donatur_baru_bulan}*
+• Total Donatur Aktif: *{donatur_aktif}* / {total_donatur} terdaftar
+• Potensi Komitmen Aktif: *{potensi_bulanan}/bln*
+
+*Rincian Pertambahan Donatur:*
+{rincian}`,
+
+  komitmen_nominal: `*{judul}*
+*{lembaga}*
+Filter: {periode} | {waktu_cetak}
+
+• Total Donatur Aktif: *{donatur_aktif}* donatur
+• Total Potensi Bulanan: *{potensi_bulanan}/bln*
+
+*Sebaran Komitmen Nominal:*
+{rincian}`,
+
+  sebaran_wilayah: `*{judul}*
+*{lembaga}*
+Filter: {periode} | {waktu_cetak}
+
+• Total Donatur Tercatat: *{total_donatur}* ({donatur_aktif} aktif)
+
+*Rincian Sebaran Wilayah:*
+{rincian}`,
+};
+
+export const DEFAULT_AUTO_REPORT_CONFIG: AutoReportScheduleConfig = {
+  enabled: false,
+  hour: 21,
+  minute: 0,
+  days: ['everyday'],
+  reportType: 'ringkasan_utama',
+  sendMode: 'image_caption',
+  targetDestination: '',
+  targetLabel: 'Grup WA Admin Utama',
+  lastRunDate: '',
+  lastRunAt: '',
+  lastRunStatus: '',
+};
+
 export const DEFAULT_CONFIG: LembagaConfig = {
   namaLembaga: 'DAIKITA — Dakwah Pelosok',
   tagline: APP_TAGLINE,
@@ -372,6 +458,9 @@ export const DEFAULT_CONFIG: LembagaConfig = {
   emailTemplateDaftar: DEFAULT_EMAIL_TEMPLATE_DAFTAR,
   emailTemplateReminder: DEFAULT_EMAIL_TEMPLATE_REMINDER,
   emailTemplates: DEFAULT_EMAIL_TEMPLATES,
+  reportTemplates: DEFAULT_REPORT_TEMPLATES,
+  reportTargets: [],
+  autoReportConfig: DEFAULT_AUTO_REPORT_CONFIG,
 };
 
 export const DEFAULT_PANITIA: Panitia[] = [];

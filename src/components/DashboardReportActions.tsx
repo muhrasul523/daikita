@@ -148,7 +148,7 @@ export const DashboardReportActions: React.FC<DashboardReportActionsProps> = ({
           type="button"
           onClick={() => void handleSendChatWithGraphic()}
           disabled={Boolean(busyAction)}
-          title="Kirim notifikasi teks + gambar grafik ke Grup WA Admin"
+          title="Kirim 1 pesan foto grafik + caption lengkap ke Grup WA Admin"
           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-55 transition-colors whitespace-nowrap cursor-pointer"
         >
           {busyAction === 'chat_graphic' ? (
@@ -158,7 +158,7 @@ export const DashboardReportActions: React.FC<DashboardReportActionsProps> = ({
           ) : (
             <ImageIcon className="h-3 w-3 shrink-0" />
           )}
-          <span>Chat+Grafik</span>
+          <span>Grafik+Caption</span>
         </button>
 
         <button
@@ -185,13 +185,13 @@ export const DashboardReportActions: React.FC<DashboardReportActionsProps> = ({
     <div
       className={`flex flex-wrap items-center gap-1.5 ${className}`}
       role="group"
-      aria-label="Aksi notifikasi Grup Admin & unduh grafik"
+      aria-label="Aksi kirim rekap Grup Admin & unduh grafik"
     >
       <button
         type="button"
         onClick={() => void handleSendChatOnly()}
         disabled={Boolean(busyAction)}
-        title="Kirim notifikasi teks ke Grup WA Admin"
+        title="Kirim rekap teks saja (1 pesan) ke Grup WA Admin"
         className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200/90 dark:border-emerald-800/80 bg-emerald-50/85 dark:bg-emerald-950/55 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/65 disabled:opacity-55 transition-colors whitespace-nowrap cursor-pointer"
       >
         {busyAction === 'chat' ? (
@@ -201,14 +201,14 @@ export const DashboardReportActions: React.FC<DashboardReportActionsProps> = ({
         ) : (
           <Send className="h-3.5 w-3.5 shrink-0" />
         )}
-        <span>{busyAction === 'chat' ? 'Mengirim...' : 'Kirim Chat'}</span>
+        <span>{busyAction === 'chat' ? 'Mengirim...' : 'Teks Saja'}</span>
       </button>
 
       <button
         type="button"
         onClick={() => void handleSendChatWithGraphic()}
         disabled={Boolean(busyAction)}
-        title="Kirim notifikasi teks beserta gambar grafik ke Grup WA Admin"
+        title="Kirim 1 pesan foto grafik + caption lengkap ke Grup WA Admin (tidak dipisah)"
         className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs disabled:opacity-55 transition-colors whitespace-nowrap cursor-pointer"
       >
         {busyAction === 'chat_graphic' ? (
@@ -218,7 +218,7 @@ export const DashboardReportActions: React.FC<DashboardReportActionsProps> = ({
         ) : (
           <ImageIcon className="h-3.5 w-3.5 shrink-0" />
         )}
-        <span>{busyAction === 'chat_graphic' ? 'Mengirim...' : 'Chat + Grafik'}</span>
+        <span>{busyAction === 'chat_graphic' ? 'Mengirim...' : 'Grafik + Caption'}</span>
       </button>
 
       <button

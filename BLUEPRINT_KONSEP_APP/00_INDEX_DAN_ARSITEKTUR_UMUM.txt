@@ -60,6 +60,14 @@ DAFTAR FILE DALAM FOLDER BLUEPRINT_KONSEP_APP
       domain kustom + preview link WhatsApp besar, dan template prompt siap
       copy-paste.
 
+07_SISTEM_KEAMANAN_APLIKASI.txt
+   -> Standar keamanan menyeluruh Frontend (GitHub Pages) + Backend (Google
+      Apps Script + Sheets + Drive + Webhook): autentikasi server-side, salted
+      SHA-256 & constant-time compare, anti-bypass & brute-force lockout,
+      revokasi sesi saat logout, RBAC ketat, anti-tampering ID, anti-formula
+      injection, validasi magic-byte upload, anti-SSRF, proteksi webhook, dan
+      daftar checklist konfigurasi manual.
+
 ================================================================================
 1. ARSITEKTUR SISTEM (PEMISAHAN TEGAS FRONTEND - BACKEND)
 ================================================================================

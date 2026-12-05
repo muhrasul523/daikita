@@ -59,6 +59,7 @@ import {
 import {
   extractIsoDateFromDateStr,
   getTodayIsoDate,
+  hasSuspiciousAuthInput,
   normalizeJenisDonatur,
   normalizeJenisKelamin,
   normalizeMinatGrup,
@@ -781,6 +782,13 @@ export async function loginAdminByWa(
   if (!rawInput) {
     return { status: 'error', message: 'Masukkan nomor HP / WhatsApp terlebih dahulu.' };
   }
+  if (hasSuspiciousAuthInput(rawInput)) {
+    return {
+      status: 'error',
+      code: 'INVALID_CREDENTIALS',
+      message: 'Input mengandung karakter yang tidak diizinkan. Masukkan nomor WA atau kode akses yang valid.',
+    };
+  }
   const waCheck = validateAndNormalizeWA(rawInput);
 
   const url = gasUrl.trim();
@@ -815,25 +823,22 @@ export async function loginAdminByWa(
 
   if (!matched) {
     if (!waCheck.valid) {
-      return { status: 'error', message: waCheck.error };
+      return {
+        status: 'error',
+        code: 'INVALID_CREDENTIALS',
+        message: 'Akses ditolak. Nomor HP / kode akses tidak terdaftar atau berstatus tidak aktif.',
+      };
     }
     matched = list.find(
       (a) => (validateAndNormalizeWA(a.noWa).normalized || String(a.noWa || '').trim()) === waCheck.normalized
     );
   }
 
-  if (!matched) {
+  if (!matched || matched.status !== 'Aktif') {
     return {
       status: 'error',
-      code: 'ADMIN_NOT_FOUND',
-      message: `Nomor ${waCheck.normalized} tidak terdaftar sebagai Admin (Mode Lokal).`,
-    };
-  }
-  if (matched.status !== 'Aktif') {
-    return {
-      status: 'error',
-      code: 'ADMIN_INACTIVE',
-      message: `Akses Admin untuk akun ini sedang berstatus Non Aktif.`,
+      code: 'INVALID_CREDENTIALS',
+      message: 'Akses ditolak. Nomor HP / kode akses tidak terdaftar atau berstatus tidak aktif.',
     };
   }
   return {
@@ -849,6 +854,25 @@ export async function loginAdminByWa(
       },
     },
   };
+}
+
+export async function logoutAdmin(
+  gasUrl: string,
+  adminToken: string
+): Promise<ApiResult<void>> {
+  const url = gasUrl.trim();
+  const token = String(adminToken || '').trim();
+  if (!url || !token) {
+    return { status: 'success', message: 'Sesi lokal ditutup.' };
+  }
+  try {
+    return await callGasPost<void>(url, {
+      action: 'logoutAdmin',
+      adminToken: token,
+    });
+  } catch {
+    return { status: 'success', message: 'Sesi lokal ditutup.' };
+  }
 }
 
 export async function fetchAdminData(

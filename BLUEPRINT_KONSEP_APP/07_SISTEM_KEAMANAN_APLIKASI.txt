@@ -1,0 +1,161 @@
+================================================================================
+BLUEPRINT KONSEP APLIKASI — DAIKITA (DAKWAH PELOSOK)
+FILE 07: ARSITEKTUR & STANDAR KEAMANAN APLIKASI (FRONTEND + APPS SCRIPT)
+================================================================================
+
+Dokumen ini merangkum seluruh lapisan keamanan yang diterapkan pada aplikasi
+DAIKITA (Frontend React/Vite di GitHub Pages + Backend Google Apps Script,
+Google Sheets, Google Drive, dan WA Gateway/Webhook).
+
+Salin konsep ini ke setiap aplikasi baru berbasis GitHub Pages + Google Apps
+Script agar aman sejak hari pertama rilis.
+
+================================================================================
+1. AUTENTIKASI, LOGIN & MANAJEMEN SESI (SERVER-SIDE ONLY)
+================================================================================
+A. Validasi Input Login Ketat (Anti-Bypass & Anti-Injection)
+   - Menolak null byte (\x00), karakter kontrol ASCII, tanda kutip (', ", `),
+     operator (=, ;, <, >, |, {}), simbol komentar (--, /*, */, //, #), serta
+     pola manipulasi logika (mis. "1 OR 1", "admin AND true"), dan batas
+     panjang maksimal 64 karakter.
+   - Tetap mendukung kebutuhan bisnis khusus:
+     * Super Admin : boleh menggunakan kode akses khusus (termasuk 1 huruf/
+       1 angka atau passphrase) maupun nomor WA.
+     * Admin Biasa : wajib format nomor WA terdaftar (628xxxx).
+
+B. Hashing Kriptografis & Perbandingan Constant-Time
+   - Mendukung penyimpanan kode akses Super Admin dalam bentuk salted SHA-256
+     (format: sha256$<salt_16_hex>$<hash_64_hex>) baik di Script Properties
+     (SUPER_ADMIN_CODE_HASH via helper setSuperAdminCodeHash_('kode')) maupun
+     di sheet Akses_Admin.
+   - Seluruh pencocokan kode akses, hash, dan identitas sensitif memakai fungsi
+     constantTimeEqual_(a, b) (XOR seluruh byte tanpa early-return) untuk
+     mencegah timing attack.
+
+C. Rate Limiting & Lockout Bertahap (Anti-Brute Force)
+   - Global login rate limit: maks 30 percobaan per 5 menit (CacheService).
+   - Lockout progresif per akun/input gagal:
+     * 5x gagal  -> terkunci sementara 5 menit.
+     * 10x gagal -> terkunci sementara 15 menit.
+   - Counter otomatis direset saat login berhasil.
+   - Pesan kegagalan diseragamkan ("Akses ditolak. Nomor HP / kode akses tidak
+     terdaftar atau berstatus tidak aktif.") agar penyerang tidak bisa menebak
+     nomor mana yang terdaftar sebagai admin (anti-enumeration).
+
+D. Token Sesi Kuat, TTL, Revokasi Logout & Larangan Token di URL
+   - Token dibuat dari SHA-256 entropy + UUID acak, disimpan di CacheService
+     dengan TTL 6 jam dan timestamp expiresAtMs yang dicek ulang di setiap aksi.
+   - Token HANYA dikirim lewat JSON request body POST (dilarang keras lewat
+     query string URL!). Endpoint doGet() memblokir tegas parameter adminToken
+     dan semua aksi data sensitif.
+   - Frontend menyimpan token sesi HANYA di React memory (TIDAK di localStorage).
+   - Tombol Keluar memanggil endpoint POST logoutAdmin untuk mencabut token
+     secara instan dari CacheService server.
+   - Setiap verifikasi sesi mengecek ulang status Aktif & role terbaru di sheet
+     Akses_Admin sehingga pencabutan akses berlaku seketika.
+
+================================================================================
+2. OTORISASI (RBAC) & ANTI-ID TAMPERING
+================================================================================
+- Seluruh aksi backend dikelompokkan dalam allowlist eksplisit di doPost():
+  1. Publik Read   : ping (GET), getPublicConfig (GET/POST), lookupDonaturByWa (POST)
+  2. Publik Write  : registerDonatur, updateDonaturMandiri, submitPembayaran (rutin)
+  3. Admin         : getAdminData, verifikasiTransaksi, updateStatusPenyaluran,
+                     updateStatusDonatur, updateStatusGrupDonatur,
+                     bulkUpdateStatusGrupDonatur, syncGroupMembers, broadcast,
+                     uploadBroadcastFlyer, saveInviteTemplates, rekap dashboard.
+  4. Super Admin   : savePengaturan, testNotification, saveAdminAkses,
+                     deleteAdminAkses.
+- Tidak pernah mempercayai role, idDonatur, atau nama penginput dari frontend:
+  * Pada updateDonaturMandiri: wajib cocok antara ID_Donatur DAN No_WA terdaftar.
+  * Pada submitPembayaran publik: wajib cocok antara ID_Donatur dan No_WA di
+    Master_Donatur; nama donatur, komitmen bulanan, dan label "Donatur (Mandiri)"
+    diambil secara otoritatif dari server (bukan nilai mentah dari browser).
+  * Konfigurasi sensitif (waApiKey, waEndpointUrl, adminWaGroupId,
+    adminWaGroupLink) disaring lewat sanitizeConfigForRole_() pada SEMUA
+    respons admin agar Admin biasa tidak menerima API key milik Super Admin.
+
+================================================================================
+3. ANTI-FORMULA INJECTION, SANITASI INPUT & ANTI-XSS
+================================================================================
+A. Spreadsheet Formula Injection Guard (Google Sheets & Excel)
+   - Fungsi sanitizeSheetCellValue_() diterapkan terpusat pada
+     appendRowByHeaderMap_(), writeSettingsMap_(), upsertSettingKey_(), serta
+     seluruh penulisan sel langsung.
+   - Setiap teks yang diawali =, +, -, @, tab, atau CR/LF otomatis diawali
+     apostrof pengaman (') sehingga Google Sheets dan Excel menampilkannya
+     sebagai teks biasa dan tidak pernah mengeksekusinya sebagai rumus.
+
+B. Validasi Batas Input & Payload Size
+   - parseRequestBody_() membatasi ukuran body mentah maks 8 MB dan memastikan
+     JSON berupa objek valid.
+   - Semua field teks dibersihkan dari null byte/karakter kontrol serta dibatasi
+     panjang karakternya (sanitizeTextInput_).
+   - Nominal donasi dibatasi kewajarannya (> 0 dan <= Rp 10 Miliar) dan jumlah
+     bulan tagihan sekaligus dibatasi maks 24 bulan.
+   - Rate limit publik aktif pada lookupDonaturByWa, registerDonatur,
+     updateDonaturMandiri, dan submitPembayaran.
+
+C. Anti-XSS & Sanitasi URL di Frontend + Anti-SSRF di Backend
+   - Zero penggunaan dangerouslySetInnerHTML / innerHTML / eval.
+   - Semua tautan dinamis (link bukti transfer, link grup WA, gambar QRIS/logo)
+     disaring melalui sanitizeExternalUrl() & normalizeDriveImageUrl() yang
+     hanya mengizinkan protokol https:, http:, atau data:image/(png|jpeg|webp|gif)
+     dan memblokir javascript:, vbscript:, data:text/html, serta data:image/svg+xml.
+   - Semua UrlFetchApp.fetch() di backend dilindungi isSafeExternalHttpUrl_()
+     yang mewajibkan HTTPS publik dan memblokir localhost, loopback (127.x),
+     IP privat (10.x, 172.16-31.x, 192.168.x), serta metadata cloud (169.254.x).
+
+================================================================================
+4. KEAMANAN UPLOAD FILE (GOOGLE DRIVE)
+================================================================================
+- Validasi 3 lapis pada setiap fungsi upload backend (uploadBuktiToDrive_,
+  uploadAssetToDrive_, handleUploadBroadcastFlyer_, createTempReportGraphicForWa_):
+  1. MIME Allowlist ketat:
+     * Bukti Transfer  : PNG, JPEG/JPG, WEBP, PDF (maks 5 MB).
+     * Logo/QRIS/Flyer : PNG, JPEG/JPG, WEBP saja (maks 4 MB, SVG dilarang!).
+  2. Verifikasi Magic Bytes (signature biner asli file):
+     * PNG  : 89 50 4E 47
+     * JPEG : FF D8 FF
+     * WEBP : RIFF....WEBP
+     * PDF  : %PDF
+     Mencegah penyusupan file HTML/SVG/skrip yang menyamar dengan ekstensi JPG.
+  3. Penamaan ulang otomatis (auto-rename) menggunakan sanitizeFileToken_()
+     sehingga bebas dari karakter path traversal (../, /, \).
+
+================================================================================
+5. KEAMANAN WEBHOOK, ERROR HANDLING & MANAJEMEN RAHASIA (SECRETS)
+================================================================================
+- Manajemen Rahasia (Zero Hardcoded Secret):
+  * DEFAULT_WA_API_KEY di kode sumber dikosongkan ('').
+  * Rahasia dibaca dari PropertiesService.getScriptProperties():
+    - WA_API_KEY            : API Key WA Gateway (prioritas utama).
+    - WEBHOOK_SECRET        : Token rahasia verifikasi webhook masuk.
+    - SUPER_ADMIN_CODE_HASH : Hash salted SHA-256 kode akses Super Admin (opsional).
+- Keamanan Webhook Masuk (handleRechatWebhook_):
+  * Rate limit (maks 120 request/menit).
+  * Verifikasi WEBHOOK_SECRET menggunakan constantTimeEqual_().
+  * Deduplikasi event (idempotency cache 10 menit via SHA-256 fingerprint)
+    untuk mencegah replay attack / flooding.
+  * Dilindungi LockService.getScriptLock() saat menulis ke Google Sheets.
+- Error Handling Aman:
+  * Detail teknis & stack trace hanya dicatat di Logger.log internal Apps Script.
+  * Klien hanya menerima pesan kesalahan ramah yang aman (safeClientErrorMessage_)
+    tanpa membocorkan nama sheet, nama kolom, atau struktur internal server.
+
+================================================================================
+6. CHECKLIST KONFIGURASI MANUAL WAJIB DI PRODUKSI
+================================================================================
+1. Rotasi API Key WA Gateway yang pernah tercantum di repositori lama.
+2. Simpan WA_API_KEY dan WEBHOOK_SECRET di Apps Script -> Project Settings ->
+   Script Properties.
+3. Opsional: jalankan setSuperAdminCodeHash_('KodeRahasiaKuat') di editor Apps
+   Script agar kode Super Admin tersimpan dalam bentuk salted SHA-256.
+4. Setel izin Share Google Sheets & Folder Google Drive ke "Restricted"
+   (hanya pemilik/pengelola resmi), bukan "Anyone with the link can edit".
+5. Pastikan Web App Apps Script di-deploy: Execute as = Me, Who has access = Anyone.
+6. Aktifkan 2FA / MFA pada akun Google (Sheets/Apps Script/Drive), akun GitHub,
+   akun registrar domain (dakwahpelosok.web.id), dan dashboard WA Gateway.
+7. Jangan pernah menaruh file .env berisi rahasia, API key, atau token ke commit
+   GitHub publik.
+================================================================================

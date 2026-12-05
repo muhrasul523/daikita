@@ -64,6 +64,7 @@ import {
   getCachedPublicConfig,
   getSavedGasUrl,
   loginAdminByWa,
+  logoutAdmin,
   lookupDonaturByWa,
   processScheduledQueue,
   registerDonatur,
@@ -478,7 +479,11 @@ export default function App() {
   };
 
   const handleAdminLogout = () => {
+    const tokenToRevoke = adminToken;
     clearAdminSession();
+    if (tokenToRevoke && gasUrl) {
+      void logoutAdmin(gasUrl, tokenToRevoke);
+    }
     notify('info', 'Keluar dari Panel Admin', 'Sesi Anda telah ditutup dengan aman.');
   };
 

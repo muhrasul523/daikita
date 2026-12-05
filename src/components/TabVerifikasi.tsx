@@ -30,6 +30,7 @@ import {
   formatTanggalIndo,
   formatWADisplay,
   getCurrentYearMonth,
+  sanitizeExternalUrl,
 } from '../utils/formatters';
 import { PaginationBar, slicePaginated } from './PaginationBar';
 import { SearchableOption, SearchableSelect } from './SearchableSelect';
@@ -561,9 +562,9 @@ export const TabVerifikasi: React.FC<TabVerifikasiProps> = ({
                           )}
                         </div>
 
-                        {hasExternalUrl && (
+                        {hasExternalUrl && sanitizeExternalUrl(trx.linkBuktiDrive) && (
                           <a
-                            href={trx.linkBuktiDrive}
+                            href={sanitizeExternalUrl(trx.linkBuktiDrive)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"

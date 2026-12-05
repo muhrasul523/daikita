@@ -213,20 +213,41 @@ export function extractDriveFileId(url: string): string {
 export function normalizeDriveImageUrl(url: string): string {
   const raw = String(url || '').trim();
   if (!raw) return '';
-  if (raw.startsWith('data:')) return raw;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=\s]+$/i.test(raw)) {
+    return raw;
+  }
   const fileId = extractDriveFileId(raw);
   if (fileId) {
     return `https://lh3.googleusercontent.com/d/${fileId}`;
   }
-  return raw;
+  return sanitizeExternalUrl(raw);
 }
 
 export function getDriveThumbnailFallback(url: string): string {
-  const fileId = extractDriveFileId(url);
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  const fileId = extractDriveFileId(raw);
   if (fileId) {
     return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`;
   }
-  return url;
+  return sanitizeExternalUrl(raw);
+}
+
+/**
+ * Validasi awal input login (menolak null byte, karakter kontrol, kutip, komentar,
+ * dan pola manipulasi logika sambil tetap mengizinkan kode akses singkat Super Admin
+ * maupun nomor WhatsApp standar).
+ */
+export function hasSuspiciousAuthInput(raw: string): boolean {
+  const str = String(raw || '').trim();
+  if (!str || str.length > 64) return true;
+  if (/[\x00-\x1F\x7F]/.test(str)) return true;
+  if (/['"`=;<>{}\[\]\\|]/.test(str)) return true;
+  if (/(--|\/\*|\*\/|\/\/|#)/.test(str)) return true;
+  if (/\b(or|and|union|select|insert|update|delete|drop|script)\b/i.test(str) && /\s/.test(str)) {
+    return true;
+  }
+  return false;
 }
 
 export function formatRupiah(amount: number): string {

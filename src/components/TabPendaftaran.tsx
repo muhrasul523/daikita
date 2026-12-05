@@ -29,6 +29,7 @@ import {
   getDriveThumbnailFallback,
   normalizeDriveImageUrl,
   parseRupiahInput,
+  sanitizeExternalUrl,
   validateAndNormalizeWA,
 } from '../utils/formatters';
 import { SearchableOption, SearchableSelect } from './SearchableSelect';
@@ -398,9 +399,9 @@ export const TabPendaftaran: React.FC<TabPendaftaranProps> = ({
                     <span>Lanjut Penyaluran Donasi</span>
                     <ArrowRight className="h-3.5 w-3.5 shrink-0" />
                   </button>
-                  {registeredDonatur.minatGrupWa === 'Ya' && config.waGroupLink && (
+                  {registeredDonatur.minatGrupWa === 'Ya' && sanitizeExternalUrl(config.waGroupLink) && (
                     <a
-                      href={config.waGroupLink}
+                      href={sanitizeExternalUrl(config.waGroupLink)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 transition-colors whitespace-nowrap"

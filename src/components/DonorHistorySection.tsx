@@ -24,6 +24,7 @@ import {
   formatWADisplay,
   getCurrentYearMonth,
   normalizeWA,
+  sanitizeExternalUrl,
 } from '../utils/formatters';
 import { SearchableOption, SearchableSelect } from './SearchableSelect';
 
@@ -515,9 +516,9 @@ export const DonorHistorySection: React.FC<DonorHistorySectionProps> = ({
                               Tgl Transfer: {formatTanggalIndo(row.latestTransferDate)}
                             </p>
                           )}
-                          {isExternalUrl && (
+                          {isExternalUrl && sanitizeExternalUrl(row.latestProofUrl) && (
                             <a
-                              href={row.latestProofUrl}
+                              href={sanitizeExternalUrl(row.latestProofUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"

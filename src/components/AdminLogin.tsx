@@ -14,6 +14,7 @@ import { LembagaConfig, ThemeMode } from '../types';
 import {
   formatWADisplay,
   getDriveThumbnailFallback,
+  hasSuspiciousAuthInput,
   normalizeDriveImageUrl,
   validateAndNormalizeWA,
 } from '../utils/formatters';
@@ -55,6 +56,10 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
     const trimmed = noWa.trim();
     if (!trimmed) {
       setErrorMsg('Masukkan nomor HP / WhatsApp terlebih dahulu.');
+      return;
+    }
+    if (hasSuspiciousAuthInput(trimmed)) {
+      setErrorMsg('Input mengandung karakter yang tidak diizinkan. Masukkan nomor WA atau kode akses yang valid.');
       return;
     }
 

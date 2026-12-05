@@ -34,8 +34,21 @@ const PUB_CONFIG_CACHE_TTL_SEC = 300; // 5 menit
 const LOOKUP_CACHE_PREFIX = 'DAIKITA_WA_V2_';
 const LOOKUP_CACHE_TTL_SEC = 180; // 3 menit
 
+// Konstanta Keamanan Backend
+const MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024; // Maks 8 MB (untuk upload bukti/flyer base64)
+const MAX_UPLOAD_IMAGE_BYTES = 4 * 1024 * 1024; // Maks 4 MB untuk gambar logo/QRIS/flyer/grafik
+const MAX_UPLOAD_PROOF_BYTES = 5 * 1024 * 1024; // Maks 5 MB untuk bukti transfer (gambar/PDF)
+const MAX_DONATION_NOMINAL = 10000000000; // Batas kewajaran Rp 10 Miliar per transaksi
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_SHORT_SEC = 300; // 5 menit setelah 5x gagal
+const LOGIN_LOCKOUT_LONG_SEC = 900; // 15 menit setelah 10x gagal
+const SECRET_PROP_WA_API_KEY = 'WA_API_KEY';
+const SECRET_PROP_WEBHOOK_SECRET = 'WEBHOOK_SECRET';
+const SECRET_PROP_SUPER_ADMIN_HASH = 'SUPER_ADMIN_CODE_HASH';
+
 const DEFAULT_WA_ENDPOINT = 'https://www.rechat.id/api/v1/messages';
-const DEFAULT_WA_API_KEY = 'wag_8d4afa8dfa57f45f95961017e050b36b15de17edd2fdc542';
+// JANGAN simpan API Key langsung di source code! Isi melalui Script Properties (WA_API_KEY) atau menu Pengaturan Super Admin.
+const DEFAULT_WA_API_KEY = '';
 const DEFAULT_CALL_CENTER_LABEL = 'Call Center Admin DAIKITA';
 const DEFAULT_CALL_CENTER_WA = '6281243086241';
 
@@ -718,11 +731,354 @@ function getHeaderIndexMap_(sheet) {
   return map;
 }
 
+// ==================== KEAMANAN, HASHING, SANITASI & RATE LIMIT ====================
+function getScriptSecret_(propKey) {
+  try {
+    return String(PropertiesService.getScriptProperties().getProperty(propKey) || '').trim();
+  } catch (err) {
+    return '';
+  }
+}
+
+function getEffectiveWaApiKey_(sheetWaApiKey) {
+  const fromProp = getScriptSecret_(SECRET_PROP_WA_API_KEY);
+  if (fromProp) return fromProp;
+  return String(sheetWaApiKey || '').trim();
+}
+
+function constantTimeEqual_(a, b) {
+  const strA = String(a === undefined || a === null ? '' : a);
+  const strB = String(b === undefined || b === null ? '' : b);
+  const maxLen = Math.max(strA.length, strB.length);
+  let diff = strA.length ^ strB.length;
+  for (let i = 0; i < maxLen; i++) {
+    const codeA = i < strA.length ? strA.charCodeAt(i) : 0;
+    const codeB = i < strB.length ? strB.charCodeAt(i) : 0;
+    diff |= codeA ^ codeB;
+  }
+  return diff === 0;
+}
+
+function sha256Hex_(inputStr) {
+  const digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    String(inputStr || ''),
+    Utilities.Charset.UTF_8
+  );
+  let hex = '';
+  for (let i = 0; i < digest.length; i++) {
+    const byteVal = (digest[i] + 256) % 256;
+    hex += (byteVal < 16 ? '0' : '') + byteVal.toString(16);
+  }
+  return hex;
+}
+
+function hashSecretWithSalt_(plainSecret) {
+  const salt = sha256Hex_(Utilities.getUuid() + ':' + Date.now() + ':' + Math.random()).substring(0, 16);
+  const digest = sha256Hex_(salt + ':' + String(plainSecret || ''));
+  return 'sha256$' + salt + '$' + digest;
+}
+
+function isHashedSecret_(val) {
+  return /^sha256\$[a-f0-9]{8,64}\$[a-f0-9]{64}$/i.test(String(val || '').trim());
+}
+
+function verifyHashedSecret_(plainCandidate, storedHash) {
+  const cleanStored = String(storedHash || '').trim();
+  if (!isHashedSecret_(cleanStored)) return false;
+  const parts = cleanStored.split('$');
+  if (parts.length !== 3) return false;
+  const salt = parts[1];
+  const expectedHex = parts[2].toLowerCase();
+  const actualHex = sha256Hex_(salt + ':' + String(plainCandidate || '')).toLowerCase();
+  return constantTimeEqual_(actualHex, expectedHex);
+}
+
+/**
+ * Helper opsional di editor Apps Script untuk menyimpan hash kode akses Super Admin
+ * ke Script Properties (SUPER_ADMIN_CODE_HASH) tanpa menyimpan plaintext di Sheet.
+ * Contoh pemakaian dari editor Apps Script: setSuperAdminCodeHash_('KodeRahasiaAnda')
+ */
+function setSuperAdminCodeHash_(plainCode) {
+  const clean = String(plainCode || '').trim();
+  if (!clean) {
+    throw new Error('Kode akses tidak boleh kosong.');
+  }
+  if (hasAuthInjectionPattern_(clean)) {
+    throw new Error('Kode akses mengandung karakter yang dilarang demi keamanan.');
+  }
+  const hashed = hashSecretWithSalt_(clean);
+  PropertiesService.getScriptProperties().setProperty(SECRET_PROP_SUPER_ADMIN_HASH, hashed);
+  Logger.log('SUPER_ADMIN_CODE_HASH berhasil diperbarui dengan salted SHA-256.');
+  return hashed;
+}
+
+/**
+ * Deteksi karakter kontrol, null byte, kutip, komentar, dan pola manipulasi logika
+ * pada input login sambil tetap mendukung kode akses singkat Super Admin (mis. 1 huruf/1 angka)
+ * maupun nomor WhatsApp standar (+628..., 08..., 628...).
+ */
+function hasAuthInjectionPattern_(rawInput) {
+  const str = String(rawInput === undefined || rawInput === null ? '' : rawInput);
+  if (str.length === 0 || str.length > 64) return true;
+  // Null byte atau karakter kontrol ASCII
+  if (/[\x00-\x1F\x7F]/.test(str)) return true;
+  // Karakter kutip, operator perbandingan/assignment, komentar, tag HTML, atau pemisah query
+  if (/['"`=;<>{}\[\]\\|]/.test(str)) return true;
+  if (/(--|\/\*|\*\/|\/\/|#)/.test(str)) return true;
+  // Pola manipulasi logika berbasis kata kunci (mis. "1 OR 1", "admin AND true")
+  if (/\b(or|and|union|select|insert|update|delete|drop|script)\b/i.test(str) && /\s/.test(str)) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeTextInput_(val, maxLen, allowMultiline) {
+  let s = String(val === undefined || val === null ? '' : val);
+  // Hapus null byte & karakter kontrol berbahaya
+  if (allowMultiline) {
+    s = s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  } else {
+    s = s.replace(/[\x00-\x1F\x7F]/g, ' ');
+  }
+  s = s.trim();
+  if (maxLen && maxLen > 0 && s.length > maxLen) {
+    s = s.substring(0, maxLen);
+  }
+  return s;
+}
+
+/**
+ * Pencegahan Spreadsheet Formula Injection (CSV/Sheets Injection):
+ * Setiap nilai teks yang diawali =, +, -, @, tab, atau CR/LF diawali tanda kutip tunggal (')
+ * sehingga Google Sheets dan Excel memperlakukannya sebagai teks murni, bukan rumus.
+ */
+function sanitizeSheetCellValue_(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number' || typeof val === 'boolean') return val;
+  if (Object.prototype.toString.call(val) === '[object Date]') return val;
+  let str = String(val).replace(/\x00/g, '');
+  if (!str) return '';
+  // Jangan tambahkan apostrof ganda jika sudah diawali apostrof pengaman
+  if (str.charAt(0) === "'") return str;
+  if (/^[\s\t\r\n]*[=+\-@]/.test(str) || /^[\t\r\n]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
+}
+
+function isSafeExternalHttpUrl_(rawUrl, options) {
+  const opts = options || {};
+  const str = String(rawUrl || '').trim();
+  if (!str || str.length > 2048) return false;
+  if (/[\x00-\x1F\x7F\s]/.test(str)) return false;
+
+  const match = str.match(/^(https?):\/\/([^\/:?#]+)(?::(\d+))?(\/|$|\?|#)/i);
+  if (!match) return false;
+
+  const protocol = match[1].toLowerCase();
+  const host = match[2].toLowerCase();
+
+  if (opts.requireHttps && protocol !== 'https') {
+    return false;
+  }
+
+  if (opts.blockPrivateHosts) {
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.localhost') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^0\./.test(host) ||
+      host === 'metadata.google.internal'
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function checkRateLimit_(bucketName, identifier, maxRequests, windowSec) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const keyHash = sha256Hex_(String(bucketName) + ':' + String(identifier || 'global')).substring(0, 24);
+    const cacheKey = 'RL_' + bucketName + '_' + keyHash;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const raw = cache.get(cacheKey);
+    let record = { count: 0, resetAt: nowSec + windowSec };
+
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && Number(parsed.resetAt) > nowSec) {
+          record = {
+            count: Number(parsed.count) || 0,
+            resetAt: Number(parsed.resetAt)
+          };
+        }
+      } catch (e) {
+        record = { count: 0, resetAt: nowSec + windowSec };
+      }
+    }
+
+    if (record.count >= maxRequests) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, record.resetAt - nowSec)
+      };
+    }
+
+    record.count += 1;
+    const ttl = Math.max(1, record.resetAt - nowSec);
+    cache.put(cacheKey, JSON.stringify(record), ttl);
+    return { allowed: true, retryAfterSec: 0 };
+  } catch (err) {
+    return { allowed: true, retryAfterSec: 0 };
+  }
+}
+
+function getLoginLockoutInfo_(identifier) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const keyHash = sha256Hex_('LOGIN_LOCK:' + String(identifier || 'unknown').toLowerCase()).substring(0, 24);
+    const raw = cache.get('LGN_FAIL_' + keyHash);
+    if (!raw) return { locked: false, retryAfterSec: 0, count: 0 };
+    const parsed = JSON.parse(raw);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (parsed && Number(parsed.lockUntil || 0) > nowSec) {
+      return {
+        locked: true,
+        retryAfterSec: Number(parsed.lockUntil) - nowSec,
+        count: Number(parsed.count || 0)
+      };
+    }
+    return { locked: false, retryAfterSec: 0, count: Number(parsed.count || 0) };
+  } catch (err) {
+    return { locked: false, retryAfterSec: 0, count: 0 };
+  }
+}
+
+function recordLoginFailure_(identifier) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const keyHash = sha256Hex_('LOGIN_LOCK:' + String(identifier || 'unknown').toLowerCase()).substring(0, 24);
+    const cacheKey = 'LGN_FAIL_' + keyHash;
+    const nowSec = Math.floor(Date.now() / 1000);
+    let count = 0;
+    const raw = cache.get(cacheKey);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        count = Number(parsed.count || 0);
+      } catch (e) {
+        count = 0;
+      }
+    }
+    count += 1;
+    let lockUntil = 0;
+    let ttl = LOGIN_LOCKOUT_LONG_SEC;
+    if (count >= LOGIN_MAX_ATTEMPTS * 2) {
+      lockUntil = nowSec + LOGIN_LOCKOUT_LONG_SEC;
+      ttl = LOGIN_LOCKOUT_LONG_SEC;
+    } else if (count >= LOGIN_MAX_ATTEMPTS) {
+      lockUntil = nowSec + LOGIN_LOCKOUT_SHORT_SEC;
+      ttl = LOGIN_LOCKOUT_LONG_SEC;
+    }
+    cache.put(cacheKey, JSON.stringify({ count: count, lockUntil: lockUntil }), ttl);
+    return { count: count, locked: lockUntil > nowSec, retryAfterSec: Math.max(0, lockUntil - nowSec) };
+  } catch (err) {
+    return { count: 1, locked: false, retryAfterSec: 0 };
+  }
+}
+
+function clearLoginFailures_(identifier) {
+  try {
+    const keyHash = sha256Hex_('LOGIN_LOCK:' + String(identifier || 'unknown').toLowerCase()).substring(0, 24);
+    CacheService.getScriptCache().remove('LGN_FAIL_' + keyHash);
+  } catch (err) {
+    // abaikan
+  }
+}
+
+function verifyFileMagicBytes_(bytes, mimeType) {
+  if (!bytes || bytes.length < 4) return false;
+  const b0 = (bytes[0] + 256) % 256;
+  const b1 = (bytes[1] + 256) % 256;
+  const b2 = (bytes[2] + 256) % 256;
+  const b3 = (bytes[3] + 256) % 256;
+  const mime = String(mimeType || '').toLowerCase();
+
+  if (mime === 'image/png') {
+    return b0 === 0x89 && b1 === 0x50 && b2 === 0x4E && b3 === 0x47;
+  }
+  if (mime === 'image/jpeg' || mime === 'image/jpg') {
+    return b0 === 0xFF && b1 === 0xD8 && b2 === 0xFF;
+  }
+  if (mime === 'image/webp') {
+    if (bytes.length < 12) return false;
+    const b8 = (bytes[8] + 256) % 256;
+    const b9 = (bytes[9] + 256) % 256;
+    const b10 = (bytes[10] + 256) % 256;
+    const b11 = (bytes[11] + 256) % 256;
+    return (
+      b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46 &&
+      b8 === 0x57 && b9 === 0x45 && b10 === 0x42 && b11 === 0x50
+    );
+  }
+  if (mime === 'application/pdf') {
+    return b0 === 0x25 && b1 === 0x50 && b2 === 0x44 && b3 === 0x46; // %PDF
+  }
+  return false;
+}
+
+function sanitizeConfigForRole_(configObj, adminUser) {
+  const safeConfig = Object.assign({}, configObj || {});
+  const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
+  if (!isSuperAdmin) {
+    safeConfig.waApiKey = '';
+    safeConfig.waEndpointUrl = '';
+    safeConfig.adminWaGroupId = '';
+    safeConfig.adminWaGroupLink = '';
+  }
+  return safeConfig;
+}
+
+function safeClientErrorMessage_(err, fallbackMsg) {
+  const defaultMsg = fallbackMsg || 'Terjadi kesalahan saat memproses permintaan. Silakan coba lagi.';
+  if (err) {
+    Logger.log('Internal server error: ' + (err.message || String(err)) + (err.stack ? '\n' + err.stack : ''));
+  }
+  // Hanya teruskan pesan validasi bisnis eksplisit yang aman (ditandai dengan kode SAFE_ERR:)
+  const raw = err && err.message ? String(err.message) : '';
+  if (raw.indexOf('SAFE_ERR:') === 0) {
+    return raw.substring(9).trim() || defaultMsg;
+  }
+  return defaultMsg;
+}
+
 // ==================== ENDPOINT WEB APP (GET & POST) ====================
 function doGet(e) {
   try {
     const params = (e && e.parameter) ? e.parameter : {};
     const action = String(params.action || 'getPublicConfig').trim();
+
+    // Blokir tegas pengiriman token sesi atau akses data sensitif melalui URL (query string)
+    if (params.adminToken || action === 'getAdminData' || action === 'getInitialData' || action === 'lookupDonaturByWa') {
+      return jsonResponse_({
+        status: 'error',
+        code: 'METHOD_NOT_ALLOWED',
+        message: 'Aksi ini hanya diperbolehkan melalui permintaan POST yang aman.'
+      });
+    }
 
     if (action === 'ping') {
       const cfg = loadConfigObject_(SpreadsheetApp.getActiveSpreadsheet());
@@ -745,28 +1101,14 @@ function doGet(e) {
       });
     }
 
-    if (action === 'lookupDonaturByWa') {
-      return jsonResponse_(handleLookupDonaturByWa_(params));
-    }
-
-    if (action === 'getAdminData' || action === 'getInitialData') {
-      const auth = requireAdminRole_(params.adminToken, 'Admin');
-      if (!auth.ok) return jsonResponse_(auth.response);
-      return jsonResponse_({
-        status: 'success',
-        message: 'Data admin berhasil disinkronkan.',
-        data: getAdminDataset_(auth.admin)
-      });
-    }
-
     return jsonResponse_({
       status: 'error',
-      message: 'Aksi GET tidak dikenali: ' + action
+      message: 'Permintaan tidak dikenali.'
     });
   } catch (err) {
     return jsonResponse_({
       status: 'error',
-      message: err && err.message ? err.message : 'Terjadi kesalahan pada server.'
+      message: safeClientErrorMessage_(err, 'Terjadi kesalahan pada server.')
     });
   }
 }
@@ -785,17 +1127,17 @@ function doPost(e) {
         (payload.data &&
           (payload.data.is_group !== undefined || payload.data.chat || payload.data.from)))
     ) {
-      return jsonResponse_(handleRechatWebhook_(payload));
+      return jsonResponse_(handleRechatWebhook_(payload, e));
     }
 
     if (!action) {
       return jsonResponse_({
         status: 'error',
-        message: 'Parameter action tidak ditemukan.'
+        message: 'Parameter permintaan tidak lengkap.'
       });
     }
 
-    // Read-only & login actions (tidak perlu lock tulis berat)
+    // Read-only, login, dan logout actions (tidak perlu lock tulis berat)
     if (action === 'getPublicConfig') {
       return jsonResponse_({
         status: 'success',
@@ -805,11 +1147,23 @@ function doPost(e) {
     }
 
     if (action === 'lookupDonaturByWa') {
+      const rlLookup = checkRateLimit_('LOOKUP', 'global', 120, 60);
+      if (!rlLookup.allowed) {
+        return jsonResponse_({
+          status: 'error',
+          code: 'RATE_LIMITED',
+          message: 'Terlalu banyak permintaan pencarian. Silakan tunggu beberapa detik lalu coba lagi.'
+        });
+      }
       return jsonResponse_(handleLookupDonaturByWa_(payload));
     }
 
     if (action === 'loginAdmin') {
       return jsonResponse_(handleLoginAdmin_(payload));
+    }
+
+    if (action === 'logoutAdmin') {
+      return jsonResponse_(handleLogoutAdmin_(payload));
     }
 
     if (action === 'verifyAdminSession') {
@@ -868,15 +1222,48 @@ function doPost(e) {
       deleteAdminAkses: true
     };
 
+    const publicWriteActions = {
+      registerDonatur: true,
+      updateDonaturMandiri: true,
+      submitPembayaran: true
+    };
+
+    let verifiedAdmin = null;
     if (superAdminOnlyActions[action]) {
       const saAuth = requireAdminRole_(payload.adminToken, 'Super Admin');
       if (!saAuth.ok) return jsonResponse_(saAuth.response);
+      verifiedAdmin = saAuth.admin;
     } else if (adminOnlyActions[action]) {
       const admAuth = requireAdminRole_(payload.adminToken, 'Admin');
       if (!admAuth.ok) return jsonResponse_(admAuth.response);
-    } else if (action === 'submitPembayaran' && String(payload.jenisDonatur || '').trim() === 'Umum') {
-      const umumAuth = requireAdminRole_(payload.adminToken, 'Admin');
-      if (!umumAuth.ok) return jsonResponse_(umumAuth.response);
+      verifiedAdmin = admAuth.admin;
+    } else if (publicWriteActions[action]) {
+      if (payload.adminToken) {
+        verifiedAdmin = verifyAdminSession_(payload.adminToken);
+      }
+      if (action === 'submitPembayaran' && String(payload.jenisDonatur || '').trim() === 'Umum' && !verifiedAdmin) {
+        return jsonResponse_({
+          status: 'error',
+          code: 'AUTH_REQUIRED',
+          message: 'Sesi login Admin tidak valid atau telah berakhir. Silakan login kembali.'
+        });
+      }
+      if (!verifiedAdmin) {
+        const rlKey = String(payload.noWa || payload.originalNoWa || 'public').replace(/\D/g, '').substring(0, 16) || 'public';
+        const rlPub = checkRateLimit_('PUB_WRITE_' + action, rlKey, 15, 300);
+        if (!rlPub.allowed) {
+          return jsonResponse_({
+            status: 'error',
+            code: 'RATE_LIMITED',
+            message: 'Terlalu banyak permintaan dalam waktu singkat. Silakan coba beberapa menit lagi.'
+          });
+        }
+      }
+    } else {
+      return jsonResponse_({
+        status: 'error',
+        message: 'Aksi permintaan tidak dikenali.'
+      });
     }
 
     lock = LockService.getScriptLock();
@@ -897,7 +1284,7 @@ function doPost(e) {
         result = handleUpdateDonaturMandiri_(payload);
         break;
       case 'submitPembayaran':
-        result = handleSubmitPembayaran_(payload);
+        result = handleSubmitPembayaran_(payload, verifiedAdmin);
         break;
       case 'verifikasiTransaksi':
         result = handleVerifikasiTransaksi_(payload);
@@ -945,15 +1332,15 @@ function doPost(e) {
         result = handleUploadBroadcastFlyer_(payload);
         break;
       case 'saveInviteTemplates':
-        result = handleSaveInviteTemplates_(payload);
+        result = handleSaveInviteTemplates_(payload, verifiedAdmin);
         break;
       case 'saveReportSettings':
-        result = handleSaveReportSettings_(payload);
+        result = handleSaveReportSettings_(payload, verifiedAdmin);
         break;
       default:
         return jsonResponse_({
           status: 'error',
-          message: 'Aksi POST tidak dikenali: ' + action
+          message: 'Aksi permintaan tidak dikenali.'
         });
     }
 
@@ -961,7 +1348,7 @@ function doPost(e) {
   } catch (err) {
     return jsonResponse_({
       status: 'error',
-      message: err && err.message ? err.message : 'Terjadi kesalahan saat memproses permintaan.'
+      message: safeClientErrorMessage_(err, 'Terjadi kesalahan saat memproses permintaan.')
     });
   } finally {
     if (lock) {
@@ -1035,7 +1422,8 @@ function buildDefaultSettingsMap_() {
 
 function writeSettingsMap_(sheet, map) {
   const rows = Object.keys(map).map(function (k) {
-    return [k, String(map[k] === undefined || map[k] === null ? '' : map[k])];
+    const safeVal = sanitizeSheetCellValue_(map[k] === undefined || map[k] === null ? '' : String(map[k]));
+    return [sanitizeSheetCellValue_(k), safeVal];
   });
   const lastRow = sheet.getLastRow();
   if (lastRow > 1) {
@@ -1108,8 +1496,12 @@ function loadConfigObject_(ss) {
   const parsedEmailDaftar = parseSingleEmailTemplate_(rawMap.emailTemplateDaftar, DEFAULT_EMAIL_TEMPLATE_DAFTAR);
   const parsedEmailReminder = parseSingleEmailTemplate_(rawMap.emailTemplateReminder, DEFAULT_EMAIL_TEMPLATE_REMINDER);
 
-  const effectiveWaKey = String(rawMap.waApiKey || '').trim() || DEFAULT_WA_API_KEY;
-  const effectiveWaEndpoint = String(rawMap.waEndpointUrl || '').trim() || DEFAULT_WA_ENDPOINT;
+  const effectiveWaKey = getEffectiveWaApiKey_(rawMap.waApiKey);
+  const candidateWaEndpoint = String(rawMap.waEndpointUrl || '').trim();
+  const effectiveWaEndpoint =
+    candidateWaEndpoint && isSafeExternalHttpUrl_(candidateWaEndpoint, { requireHttps: true, blockPrivateHosts: true })
+      ? candidateWaEndpoint
+      : DEFAULT_WA_ENDPOINT;
   const effectiveEmailAlias = String(rawMap.emailSenderAlias || '').trim() || DEFAULT_EMAIL_ALIAS;
   const effectiveEmailName = String(rawMap.emailSenderName || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
   const delayNum = parseNumber_(rawMap.waFollowupDelaySec);
@@ -1347,9 +1739,42 @@ function handleSavePengaturan_(payload) {
     payload.callCenterWa !== undefined ? String(payload.callCenterWa || '').trim() : current.callCenterWa;
   const cleanCallCenterWa = rawCallCenterWa ? safeNormalizeOrKeep_(rawCallCenterWa) : '';
 
+  const candidateEndpoint = String(
+    payload.waEndpointUrl !== undefined ? payload.waEndpointUrl : current.waEndpointUrl
+  ).trim() || DEFAULT_WA_ENDPOINT;
+  if (!isSafeExternalHttpUrl_(candidateEndpoint, { requireHttps: true, blockPrivateHosts: true })) {
+    return {
+      status: 'error',
+      message: 'URL Endpoint WA tidak valid. Wajib menggunakan HTTPS ke alamat publik yang sah.'
+    };
+  }
+
+  const candidateGroupLink = String(
+    payload.waGroupLink !== undefined ? payload.waGroupLink : current.waGroupLink
+  ).trim();
+  if (candidateGroupLink && !isSafeExternalHttpUrl_(candidateGroupLink, { requireHttps: false, blockPrivateHosts: true })) {
+    return { status: 'error', message: 'Link Grup WA Donatur tidak valid (wajib diawali https://).' };
+  }
+
+  const candidateAdminGroupLink = String(
+    payload.adminWaGroupLink !== undefined ? payload.adminWaGroupLink : current.adminWaGroupLink
+  ).trim();
+  if (candidateAdminGroupLink && !isSafeExternalHttpUrl_(candidateAdminGroupLink, { requireHttps: false, blockPrivateHosts: true })) {
+    return { status: 'error', message: 'Link Grup WA Admin tidak valid (wajib diawali https://).' };
+  }
+
+  if (logoUrl && !isSafeExternalHttpUrl_(logoUrl, { requireHttps: false, blockPrivateHosts: true })) {
+    return { status: 'error', message: 'URL Logo tidak valid (wajib diawali https://).' };
+  }
+  if (qrisUrl && !isSafeExternalHttpUrl_(qrisUrl, { requireHttps: false, blockPrivateHosts: true })) {
+    return { status: 'error', message: 'URL QRIS tidak valid (wajib diawali https://).' };
+  }
+
+  const rawSavedWaKey = String(payload.waApiKey !== undefined ? payload.waApiKey : current.waApiKey).trim();
+
   const updatedMap = {
     namaLembaga: sanitizeLegacyBrandText_(payload.namaLembaga || current.namaLembaga) || NAMA_LEMBAGA,
-    tagline: String(payload.tagline || current.tagline).trim() || TAGLINE_LEMBAGA,
+    tagline: sanitizeTextInput_(payload.tagline || current.tagline, 200, false) || TAGLINE_LEMBAGA,
     logoUrl: logoUrl,
     qrisUrl: qrisUrl,
     qrisMerchantName: sanitizeLegacyBrandText_(
@@ -1357,15 +1782,15 @@ function handleSavePengaturan_(payload) {
     ),
     showQris: payload.showQris === false ? 'false' : 'true',
     showRekening: payload.showRekening === false ? 'false' : 'true',
-    defaultNominal: String(parseNumber_(payload.defaultNominal) || current.defaultNominal || 50000),
+    defaultNominal: String(Math.min(MAX_DONATION_NOMINAL, parseNumber_(payload.defaultNominal) || current.defaultNominal || 50000)),
     defaultTglPengingat: String(Math.min(31, Math.max(1, parseNumber_(payload.defaultTglPengingat) || current.defaultTglPengingat || 5))),
     catatanPembayaran: sanitizeLegacyBrandText_(
       payload.catatanPembayaran !== undefined ? payload.catatanPembayaran : current.catatanPembayaran
     ),
     infoRekening: JSON.stringify(rekeningInput.length > 0 ? rekeningInput : current.infoRekening),
     enableWaNotif: payload.enableWaNotif === false ? 'false' : 'true',
-    waEndpointUrl: String(payload.waEndpointUrl !== undefined ? payload.waEndpointUrl : current.waEndpointUrl).trim() || DEFAULT_WA_ENDPOINT,
-    waApiKey: String(payload.waApiKey !== undefined ? payload.waApiKey : current.waApiKey).trim() || DEFAULT_WA_API_KEY,
+    waEndpointUrl: candidateEndpoint,
+    waApiKey: rawSavedWaKey,
     waTemplates: JSON.stringify(waTemplatesInput.length > 0 ? waTemplatesInput : current.waTemplates),
     waFollowupTemplates: JSON.stringify(waFollowupInput.length > 0 ? waFollowupInput : current.waFollowupTemplates),
     waFollowupDelaySec: String(safeDelay),
@@ -1375,11 +1800,11 @@ function handleSavePengaturan_(payload) {
     waGroupName: sanitizeLegacyBrandText_(
       payload.waGroupName !== undefined ? payload.waGroupName : current.waGroupName
     ),
-    waGroupLink: String(payload.waGroupLink !== undefined ? payload.waGroupLink : current.waGroupLink).trim(),
-    waGroupId: String(payload.waGroupId !== undefined ? payload.waGroupId : current.waGroupId).trim(),
+    waGroupLink: candidateGroupLink,
+    waGroupId: sanitizeTextInput_(payload.waGroupId !== undefined ? payload.waGroupId : current.waGroupId, 80, false),
     callCenterWa: cleanCallCenterWa,
     callCenterLabel:
-      String(payload.callCenterLabel !== undefined ? payload.callCenterLabel : current.callCenterLabel).trim() ||
+      sanitizeTextInput_(payload.callCenterLabel !== undefined ? payload.callCenterLabel : current.callCenterLabel, 80, false) ||
       DEFAULT_CALL_CENTER_LABEL,
     waManualConfirmTemplate:
       String(
@@ -1391,8 +1816,8 @@ function handleSavePengaturan_(payload) {
     adminWaGroupName: sanitizeLegacyBrandText_(
       payload.adminWaGroupName !== undefined ? payload.adminWaGroupName : current.adminWaGroupName
     ),
-    adminWaGroupLink: String(payload.adminWaGroupLink !== undefined ? payload.adminWaGroupLink : current.adminWaGroupLink).trim(),
-    adminWaGroupId: String(payload.adminWaGroupId !== undefined ? payload.adminWaGroupId : current.adminWaGroupId).trim(),
+    adminWaGroupLink: candidateAdminGroupLink,
+    adminWaGroupId: sanitizeTextInput_(payload.adminWaGroupId !== undefined ? payload.adminWaGroupId : current.adminWaGroupId, 80, false),
     enableEmailNotif: payload.enableEmailNotif === false ? 'false' : 'true',
     emailSenderAlias: String(payload.emailSenderAlias !== undefined ? payload.emailSenderAlias : current.emailSenderAlias).trim() || DEFAULT_EMAIL_ALIAS,
     emailSenderName:
@@ -1421,17 +1846,19 @@ function handleSavePengaturan_(payload) {
 }
 
 function upsertSettingKey_(sheet, keyName, valueStr) {
+  const safeKey = sanitizeSheetCellValue_(keyName);
+  const safeVal = sanitizeSheetCellValue_(valueStr === undefined || valueStr === null ? '' : String(valueStr));
   const lastRow = sheet.getLastRow();
   if (lastRow > 1) {
     const data = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
     for (let i = 0; i < data.length; i++) {
-      if (String(data[i][0] || '').trim() === keyName) {
-        sheet.getRange(i + 2, 2).setNumberFormat('@').setValue(valueStr);
+      if (String(data[i][0] || '').trim() === String(keyName || '').trim()) {
+        sheet.getRange(i + 2, 2).setNumberFormat('@').setValue(safeVal);
         return;
       }
     }
   }
-  sheet.getRange(lastRow + 1, 1, 1, 2).setNumberFormat('@').setValues([[keyName, valueStr]]);
+  sheet.getRange(lastRow + 1, 1, 1, 2).setNumberFormat('@').setValues([[safeKey, safeVal]]);
 }
 
 function ensureMigratedDefaultLogo_(ss) {
@@ -1655,23 +2082,49 @@ function readAdminAksesList_(ss) {
 }
 
 function createAdminSession_(adminEntry) {
-  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  const entropy = Utilities.getUuid() + ':' + Utilities.getUuid() + ':' + Date.now() + ':' + Math.random();
+  const token = sha256Hex_(entropy) + Utilities.getUuid().replace(/-/g, '');
+  const nowMs = Date.now();
+  const expiresAtMs = nowMs + ADMIN_SESSION_TTL_SEC * 1000;
   const sessionObj = {
     noWa: adminEntry.noWa,
     nama: adminEntry.nama,
     role: adminEntry.role,
-    loginAt: formatTimestamp_(new Date())
+    loginAt: formatTimestamp_(new Date(nowMs)),
+    expiresAtMs: expiresAtMs,
+    fromPropHash: Boolean(adminEntry.fromPropHash)
   };
   CacheService.getScriptCache().put('ADM_SESS_' + token, JSON.stringify(sessionObj), ADMIN_SESSION_TTL_SEC);
   return {
     token: token,
-    admin: sessionObj
+    expiresAt: new Date(expiresAtMs).toISOString(),
+    admin: {
+      noWa: sessionObj.noWa,
+      nama: sessionObj.nama,
+      role: sessionObj.role,
+      loginAt: sessionObj.loginAt
+    }
+  };
+}
+
+function handleLogoutAdmin_(payload) {
+  const cleanToken = String((payload && payload.adminToken) || '').trim();
+  if (cleanToken && cleanToken.length >= 16 && /^[a-f0-9-]+$/i.test(cleanToken)) {
+    try {
+      CacheService.getScriptCache().remove('ADM_SESS_' + cleanToken);
+    } catch (err) {
+      Logger.log('Info revoke token logout: ' + err);
+    }
+  }
+  return {
+    status: 'success',
+    message: 'Sesi login telah diakhiri dan token dicabut.'
   };
 }
 
 function verifyAdminSession_(token) {
   const cleanToken = String(token || '').trim();
-  if (!cleanToken || cleanToken.length < 16) return null;
+  if (!cleanToken || cleanToken.length < 32 || !/^[a-f0-9]+$/i.test(cleanToken)) return null;
   const cached = CacheService.getScriptCache().get('ADM_SESS_' + cleanToken);
   if (!cached) return null;
 
@@ -1682,12 +2135,31 @@ function verifyAdminSession_(token) {
     return null;
   }
   if (!parsed || !parsed.noWa) return null;
+  if (parsed.expiresAtMs && Date.now() > Number(parsed.expiresAtMs)) {
+    CacheService.getScriptCache().remove('ADM_SESS_' + cleanToken);
+    return null;
+  }
+
+  // Jika login melalui hash SUPER_ADMIN_CODE_HASH di Script Properties, pastikan property masih aktif
+  if (parsed.fromPropHash) {
+    const activePropHash = getScriptSecret_(SECRET_PROP_SUPER_ADMIN_HASH);
+    if (!activePropHash) {
+      CacheService.getScriptCache().remove('ADM_SESS_' + cleanToken);
+      return null;
+    }
+    return {
+      noWa: parsed.noWa,
+      nama: parsed.nama || 'Super Admin',
+      role: 'Super Admin',
+      loginAt: parsed.loginAt || ''
+    };
+  }
 
   // Verifikasi ulang ke sheet Akses_Admin agar pencabutan/ubah role berlaku langsung
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const list = readAdminAksesList_(ss);
   const matched = list.find(function (item) {
-    return item.noWa === parsed.noWa && item.status === 'Aktif';
+    return constantTimeEqual_(item.noWa, parsed.noWa) && item.status === 'Aktif';
   });
   if (!matched) {
     CacheService.getScriptCache().remove('ADM_SESS_' + cleanToken);
@@ -1728,49 +2200,113 @@ function requireAdminRole_(token, requiredRole) {
 }
 
 function handleLoginAdmin_(payload) {
-  const rawInput = String(payload.noWa || '').trim();
+  const rawInput = String((payload && payload.noWa) || '').trim();
   if (!rawInput) {
     return { status: 'error', message: 'Masukkan nomor HP / WhatsApp terlebih dahulu.' };
   }
 
+  // Tolak karakter kontrol, null byte, kutip, komentar, dan pola manipulasi logika
+  if (hasAuthInjectionPattern_(rawInput)) {
+    recordLoginFailure_('injection_guard');
+    return {
+      status: 'error',
+      code: 'INVALID_CREDENTIALS',
+      message: 'Input mengandung karakter yang tidak diizinkan. Masukkan nomor WA atau kode akses yang valid.'
+    };
+  }
+
+  // Rate limit global percobaan login (cegah credential stuffing / brute force)
+  const rlGlobal = checkRateLimit_('LOGIN_GLOBAL', 'all', 30, 300);
+  if (!rlGlobal.allowed) {
+    return {
+      status: 'error',
+      code: 'RATE_LIMITED',
+      message: 'Terlalu banyak percobaan login. Silakan tunggu beberapa menit lalu coba lagi.'
+    };
+  }
+
+  const waCheck = validateAndNormalizeWA_(rawInput);
+  const lockBucketId = waCheck.valid ? waCheck.normalized : rawInput;
+  const lockInfo = getLoginLockoutInfo_(lockBucketId);
+  if (lockInfo.locked) {
+    const mins = Math.max(1, Math.ceil(lockInfo.retryAfterSec / 60));
+    return {
+      status: 'error',
+      code: 'LOGIN_LOCKED',
+      message: 'Terlalu banyak percobaan gagal. Silakan coba lagi dalam ' + mins + ' menit.'
+    };
+  }
+
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const aksesList = readAdminAksesList_(ss);
-  const waCheck = validateAndNormalizeWA_(rawInput);
+  let matched = null;
 
-  // Kondisi khusus: kode akses Super Admin tidak wajib sesuai format WA (boleh 1 huruf, 1 angka, atau kode bebas)
-  let matched = aksesList.find(function (item) {
-    if (item.role !== 'Super Admin') return false;
-    if (item.noWa === rawInput) return true;
-    if (waCheck.valid && item.noWa === waCheck.normalized) return true;
-    return false;
-  });
-
-  // Untuk Admin biasa: wajib memenuhi format nomor WA dan cocok dengan daftar yang didaftarkan Super Admin
-  if (!matched) {
-    if (!waCheck.valid) {
-      return { status: 'error', message: waCheck.error };
-    }
-    matched = aksesList.find(function (item) {
-      return item.noWa === waCheck.normalized;
+  // 1) Cek opsional kode akses Super Admin tersimpan sebagai salted SHA-256 di Script Properties
+  const propSuperHash = getScriptSecret_(SECRET_PROP_SUPER_ADMIN_HASH);
+  if (propSuperHash && verifyHashedSecret_(rawInput, propSuperHash)) {
+    const primarySuper = aksesList.find(function (item) {
+      return item.role === 'Super Admin' && item.status === 'Aktif';
     });
+    matched = {
+      noWa: primarySuper ? primarySuper.noWa : 'SUPER_ADMIN',
+      nama: primarySuper ? primarySuper.nama : 'Super Admin',
+      role: 'Super Admin',
+      status: 'Aktif',
+      fromPropHash: true
+    };
   }
 
+  // 2) Kondisi khusus Super Admin di Akses_Admin: mendukung salted SHA-256 hash maupun kode akses bebas (termasuk 1 huruf/1 angka) dengan perbandingan constant-time
   if (!matched) {
+    for (let i = 0; i < aksesList.length; i++) {
+      const item = aksesList[i];
+      if (item.role !== 'Super Admin') continue;
+      const stored = String(item.noWa || '').trim();
+      if (isHashedSecret_(stored)) {
+        if (verifyHashedSecret_(rawInput, stored)) {
+          matched = item;
+          break;
+        }
+      } else if (
+        constantTimeEqual_(stored, rawInput) ||
+        (waCheck.valid && constantTimeEqual_(stored, waCheck.normalized))
+      ) {
+        matched = item;
+        break;
+      }
+    }
+  }
+
+  // 3) Admin biasa: wajib memenuhi format nomor WA dan cocok secara constant-time dengan daftar yang didaftarkan Super Admin
+  if (!matched && waCheck.valid) {
+    for (let i = 0; i < aksesList.length; i++) {
+      const item = aksesList[i];
+      if (item.role === 'Super Admin') continue;
+      if (constantTimeEqual_(item.noWa, waCheck.normalized)) {
+        matched = item;
+        break;
+      }
+    }
+  }
+
+  if (!matched || matched.status !== 'Aktif') {
+    const failState = recordLoginFailure_(lockBucketId);
+    if (failState.locked) {
+      const lockMins = Math.max(1, Math.ceil(failState.retryAfterSec / 60));
+      return {
+        status: 'error',
+        code: 'LOGIN_LOCKED',
+        message: 'Terlalu banyak percobaan login gagal. Akun dikunci sementara selama ' + lockMins + ' menit.'
+      };
+    }
     return {
       status: 'error',
-      code: 'ADMIN_NOT_FOUND',
-      message: 'Nomor ' + waCheck.normalized + ' tidak terdaftar sebagai Admin. Hubungi Super Admin untuk mendaftarkan nomor Anda.'
+      code: 'INVALID_CREDENTIALS',
+      message: 'Akses ditolak. Nomor HP / kode akses tidak terdaftar atau berstatus tidak aktif.'
     };
   }
 
-  if (matched.status !== 'Aktif') {
-    return {
-      status: 'error',
-      code: 'ADMIN_INACTIVE',
-      message: 'Akses Admin untuk akun ini sedang berstatus Non Aktif.'
-    };
-  }
-
+  clearLoginFailures_(lockBucketId);
   const session = createAdminSession_(matched);
   return {
     status: 'success',
@@ -2173,12 +2709,7 @@ function getAdminDataset_(adminUser) {
   const full = getInitialData_();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
-  const safeConfig = Object.assign({}, full.config);
-  if (!isSuperAdmin) {
-    safeConfig.waApiKey = '';
-    safeConfig.adminWaGroupId = '';
-    safeConfig.adminWaGroupLink = '';
-  }
+  const safeConfig = sanitizeConfigForRole_(full.config, adminUser);
   return {
     config: safeConfig,
     donatur: full.donatur,
@@ -2374,13 +2905,13 @@ function handleRegisterDonatur_(payload) {
     });
   }
 
-  const namaLengkap = String(payload.namaLengkap || '').trim();
+  const namaLengkap = sanitizeTextInput_(payload.namaLengkap, 120, false);
   const jenisKelamin = normalizeJenisKelamin_(payload.jenisKelamin);
-  const email = String(payload.email || '').trim();
-  const kabId = String(payload.kabId || '').trim();
-  const domisili = String(payload.domisili || '').trim();
-  const provinsi = String(payload.provinsi || '').trim();
-  const pulau = String(payload.pulau || '').trim();
+  const email = sanitizeTextInput_(payload.email, 160, false);
+  const kabId = sanitizeTextInput_(payload.kabId, 32, false);
+  const domisili = sanitizeTextInput_(payload.domisili, 120, false);
+  const provinsi = sanitizeTextInput_(payload.provinsi, 100, false);
+  const pulau = sanitizeTextInput_(payload.pulau, 80, false);
   const nominalKomitmen = parseNumber_(payload.nominalKomitmen);
   const tglJatuhTempo = parseNumber_(payload.tglJatuhTempo);
   const metodeDaftar = 'Mandiri';
@@ -2398,8 +2929,8 @@ function handleRegisterDonatur_(payload) {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { status: 'error', message: 'Format alamat email tidak valid.' };
   }
-  if (nominalKomitmen <= 0) {
-    return { status: 'error', message: 'Nominal komitmen wajib diisi dan lebih dari Rp 0.' };
+  if (nominalKomitmen <= 0 || nominalKomitmen > MAX_DONATION_NOMINAL) {
+    return { status: 'error', message: 'Nominal komitmen tidak valid. Pastikan nominal lebih dari Rp 0.' };
   }
   if (tglJatuhTempo < 1 || tglJatuhTempo > 31) {
     return { status: 'error', message: 'Tanggal pengingat bulanan wajib antara 1 sampai 31.' };
@@ -2535,13 +3066,13 @@ function handleUpdateDonaturMandiri_(payload) {
   }
   const originalNoWa = origCheck.normalized;
 
-  const namaLengkap = String(payload.namaLengkap || '').trim();
+  const namaLengkap = sanitizeTextInput_(payload.namaLengkap, 120, false);
   const jenisKelamin = normalizeJenisKelamin_(payload.jenisKelamin);
-  const email = String(payload.email || '').trim();
-  const kabId = String(payload.kabId || '').trim();
-  const domisili = String(payload.domisili || '').trim();
-  const provinsi = String(payload.provinsi || '').trim();
-  const pulau = String(payload.pulau || '').trim();
+  const email = sanitizeTextInput_(payload.email, 160, false);
+  const kabId = sanitizeTextInput_(payload.kabId, 32, false);
+  const domisili = sanitizeTextInput_(payload.domisili, 120, false);
+  const provinsi = sanitizeTextInput_(payload.provinsi, 100, false);
+  const pulau = sanitizeTextInput_(payload.pulau, 80, false);
   const nominalKomitmen = parseNumber_(payload.nominalKomitmen);
   const tglJatuhTempo = parseNumber_(payload.tglJatuhTempo);
   const minatGrupWa = normalizeMinatGrup_(payload.minatGrupWa);
@@ -2555,8 +3086,8 @@ function handleUpdateDonaturMandiri_(payload) {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { status: 'error', message: 'Format alamat email tidak valid.' };
   }
-  if (nominalKomitmen <= 0) {
-    return { status: 'error', message: 'Nominal komitmen wajib diisi dan lebih dari Rp 0.' };
+  if (nominalKomitmen <= 0 || nominalKomitmen > MAX_DONATION_NOMINAL) {
+    return { status: 'error', message: 'Nominal komitmen tidak valid. Pastikan nominal lebih dari Rp 0.' };
   }
   if (tglJatuhTempo < 1 || tglJatuhTempo > 31) {
     return { status: 'error', message: 'Tanggal pengingat bulanan wajib antara 1 sampai 31.' };
@@ -2572,7 +3103,7 @@ function handleUpdateDonaturMandiri_(payload) {
   const idCol = indexMap.ID_Donatur;
   const waCol = indexMap.No_WA;
   if (!idCol || !waCol) {
-    return { status: 'error', message: 'Struktur sheet Master_Donatur tidak lengkap.' };
+    return { status: 'error', message: 'Struktur data donatur tidak lengkap.' };
   }
 
   const values = sheet.getDataRange().getValues();
@@ -2584,7 +3115,7 @@ function handleUpdateDonaturMandiri_(payload) {
   for (let r = 1; r < values.length; r++) {
     const rowId = String(values[r][idCol - 1] || '').trim();
     const rowWa = safeNormalizeOrKeep_(values[r][waCol - 1]);
-    if (rowId === idDonatur && rowWa === originalNoWa) {
+    if (constantTimeEqual_(rowId, idDonatur) && constantTimeEqual_(rowWa, originalNoWa)) {
       targetRow = r + 1;
       existingStatusAktif = indexMap.Status_Aktif ? normalizeStatusAktif_(values[r][indexMap.Status_Aktif - 1]) : 'Aktif';
       existingStatusGrup = indexMap.Status_Grup_WA ? normalizeStatusGrup_(values[r][indexMap.Status_Grup_WA - 1]) : 'Belum Bergabung';
@@ -2616,7 +3147,7 @@ function handleUpdateDonaturMandiri_(payload) {
     if (!col) return;
     const cell = sheet.getRange(targetRow, col);
     if (format) cell.setNumberFormat(format);
-    cell.setValue(val);
+    cell.setValue(sanitizeSheetCellValue_(val));
   };
 
   setCell('Nama_Lengkap', namaLengkap);
@@ -2905,6 +3436,9 @@ function fetchQrisBlobServer_(qrisUrl) {
   }
   const candidates = buildDirectImageCandidatesServer_(clean);
   for (let i = 0; i < candidates.length; i++) {
+    if (!isSafeExternalHttpUrl_(candidates[i], { requireHttps: true, blockPrivateHosts: true })) {
+      continue;
+    }
     try {
       const resp = UrlFetchApp.fetch(candidates[i], {
         muteHttpExceptions: true,
@@ -3054,6 +3588,12 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption,
   try {
     let endpoint = String(config.waEndpointUrl || DEFAULT_WA_ENDPOINT).trim();
     const apiKey = String(config.waApiKey || '').trim();
+    if (!apiKey) {
+      return { attempted: false, ok: false, detail: 'API Key gateway WA belum dikonfigurasi.' };
+    }
+    if (!isSafeExternalHttpUrl_(endpoint.replace(/\{API_KEY\}/g, 'placeholder'), { requireHttps: true, blockPrivateHosts: true })) {
+      return { attempted: false, ok: false, detail: 'Endpoint gateway WA tidak valid (wajib HTTPS publik).' };
+    }
     const useUrlKey = endpoint.indexOf('{API_KEY}') !== -1 || (apiKey && endpoint.indexOf(apiKey) !== -1);
 
     if (endpoint.indexOf('{API_KEY}') !== -1) {
@@ -3272,6 +3812,9 @@ function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl) {
 
     let endpoint = String(config.waEndpointUrl || DEFAULT_WA_ENDPOINT).trim();
     const apiKey = String(config.waApiKey || '').trim();
+    if (!isSafeExternalHttpUrl_(endpoint.replace(/\{API_KEY\}/g, 'placeholder'), { requireHttps: true, blockPrivateHosts: true })) {
+      return { attempted: false, ok: false, detail: 'Endpoint gateway WA tidak valid (wajib HTTPS publik).' };
+    }
     const useUrlKey = endpoint.indexOf('{API_KEY}') !== -1 || (apiKey && endpoint.indexOf(apiKey) !== -1);
     if (endpoint.indexOf('{API_KEY}') !== -1) {
       endpoint = endpoint.replace(/\{API_KEY\}/g, encodeURIComponent(apiKey));
@@ -3665,7 +4208,7 @@ function normalizeScheduledTimestampServer_(rawStr) {
   return { valid: true, formatted: formatted, targetMs: targetMs };
 }
 
-function handleSaveReportSettings_(payload) {
+function handleSaveReportSettings_(payload, adminUser) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
   if (!sheet) {
@@ -3715,14 +4258,14 @@ function handleSaveReportSettings_(payload) {
     status: 'success',
     message: 'Pengaturan template & jadwal rekap otomatis berhasil disimpan.',
     data: {
-      config: loadConfigObject_(ss)
+      config: sanitizeConfigForRole_(loadConfigObject_(ss), adminUser)
     }
   };
 }
 
 function handleRunAutoReportNow_(payload, adminUser) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) return { status: 'error', message: 'Spreadsheet aktif tidak ditemukan.' };
+  if (!ss) return { status: 'error', message: 'Database aktif tidak ditemukan.' };
   const config = loadConfigObject_(ss);
   const effectiveAuto =
     payload && payload.overrideConfig && typeof payload.overrideConfig === 'object'
@@ -3740,7 +4283,7 @@ function handleRunAutoReportNow_(payload, adminUser) {
     data: {
       detail: execRes.detail,
       reportId: execRes.reportId || '',
-      config: loadConfigObject_(ss)
+      config: sanitizeConfigForRole_(loadConfigObject_(ss), adminUser)
     }
   };
 }
@@ -4726,7 +5269,7 @@ function handleCancelScheduledMessage_(payload) {
 }
 
 // ==================== KONFIRMASI PEMBAYARAN ====================
-function handleSubmitPembayaran_(payload) {
+function handleSubmitPembayaran_(payload, verifiedAdmin) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(SHEET_NAMES.TRANSAKSI);
   if (!sheet) {
@@ -4752,14 +5295,16 @@ function handleSubmitPembayaran_(payload) {
 
   const jenisDonatur = normalizeJenisDonatur_(payload.jenisDonatur, payload.idDonatur);
   const isUmum = jenisDonatur === 'Umum';
-  const idDonatur = isUmum ? 'UMUM' : String(payload.idDonatur || '').trim();
-  const rawNamaDonatur = String(payload.namaDonatur || '').trim();
-  const namaDonatur = rawNamaDonatur || (isUmum ? 'Hamba Allah' : '');
+  const idDonatur = isUmum ? 'UMUM' : sanitizeTextInput_(payload.idDonatur, 48, false);
+  const rawNamaDonatur = sanitizeTextInput_(payload.namaDonatur, 120, false);
+  let namaDonatur = rawNamaDonatur || (isUmum ? 'Hamba Allah' : '');
   const rawNoWa = String(payload.noWa || '').trim();
   const nominalTransfer = parseNumber_(payload.nominalTransfer);
-  const bankTujuan = String(payload.bankTujuan || '').trim();
-  const diinputOleh = String(payload.diinputOleh || 'Donatur (Mandiri)').trim();
-  const userKeterangan = String(payload.keterangan || '').trim();
+  const bankTujuan = sanitizeTextInput_(payload.bankTujuan, 100, false);
+  const diinputOleh = verifiedAdmin
+    ? sanitizeTextInput_(payload.diinputOleh || (verifiedAdmin.role + ': ' + (verifiedAdmin.nama || verifiedAdmin.noWa)), 100, false)
+    : 'Donatur (Mandiri)';
+  const userKeterangan = sanitizeTextInput_(payload.keterangan, 300, false);
 
   const todayIso = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   const tanggalTransfer = formatIsoDateCell_(payload.tanggalTransfer) || todayIso;
@@ -4801,19 +5346,45 @@ function handleSubmitPembayaran_(payload) {
   if (bulanList.length === 0) {
     return { status: 'error', message: 'Pilih minimal 1 bulan pencatatan yang valid (format YYYY-MM).' };
   }
-  if (nominalTransfer <= 0) {
-    return { status: 'error', message: 'Nominal transfer harus lebih dari Rp 0.' };
+  if (bulanList.length > 24) {
+    return { status: 'error', message: 'Maksimal 24 bulan tagihan dalam satu kali konfirmasi.' };
+  }
+  if (nominalTransfer <= 0 || nominalTransfer > MAX_DONATION_NOMINAL) {
+    return { status: 'error', message: 'Nominal transfer tidak valid. Pastikan nominal lebih dari Rp 0.' };
   }
 
-  // Ambil komitmen per bulan (khusus Donatur Rutin)
+  // Verifikasi kepemilikan & ambil komitmen otoritatif dari Master_Donatur (cegah ID/nominal tampering)
   let komitmenPerBulan = isUmum ? 0 : parseNumber_(payload.nominalKomitmenPerBulan);
-  if (!isUmum && komitmenPerBulan <= 0 && idDonatur) {
+  if (!isUmum) {
     const donaturSheet = ss.getSheetByName(SHEET_NAMES.DONATUR);
-    const allDonors = readSheetAsObjects_(donaturSheet);
-    for (let i = 0; i < allDonors.length; i++) {
-      if (String(allDonors[i].ID_Donatur || '').trim() === idDonatur) {
-        komitmenPerBulan = parseNumber_(allDonors[i].Nominal_Komitmen);
-        break;
+    const matchedDonor = findDonorRowFast_(donaturSheet, normalizedWa);
+    if (!verifiedAdmin) {
+      if (!matchedDonor) {
+        return {
+          status: 'error',
+          message: 'Nomor WhatsApp belum terdaftar sebagai Donatur Tetap.'
+        };
+      }
+      const officialId = String(matchedDonor.ID_Donatur || '').trim();
+      if (idDonatur && officialId && !constantTimeEqual_(officialId, idDonatur)) {
+        return {
+          status: 'error',
+          message: 'Data ID Donatur tidak cocok dengan nomor WhatsApp terdaftar.'
+        };
+      }
+      namaDonatur = String(matchedDonor.Nama_Lengkap || namaDonatur).trim();
+      komitmenPerBulan = parseNumber_(matchedDonor.Nominal_Komitmen);
+    } else if (matchedDonor && (!idDonatur || String(matchedDonor.ID_Donatur || '').trim() === idDonatur)) {
+      if (komitmenPerBulan <= 0) {
+        komitmenPerBulan = parseNumber_(matchedDonor.Nominal_Komitmen);
+      }
+    } else if (komitmenPerBulan <= 0 && idDonatur) {
+      const allDonors = readSheetAsObjects_(donaturSheet);
+      for (let i = 0; i < allDonors.length; i++) {
+        if (String(allDonors[i].ID_Donatur || '').trim() === idDonatur) {
+          komitmenPerBulan = parseNumber_(allDonors[i].Nominal_Komitmen);
+          break;
+        }
       }
     }
   }
@@ -5239,6 +5810,13 @@ function fetchRechatGroupMemberPhones_(config) {
     .trim()
     .replace(/\/messages\/?$/i, '')
     .replace(/\/+$/, '');
+  if (!isSafeExternalHttpUrl_(baseEndpoint, { requireHttps: true, blockPrivateHosts: true })) {
+    return {
+      ok: false,
+      phones: [],
+      detail: 'Endpoint gateway WA tidak valid (wajib HTTPS publik).'
+    };
+  }
   const encodedGroup = encodeURIComponent(groupId);
   const candidateUrls = [
     baseEndpoint + '/' + encodeURIComponent(apiKey) + '/groups/' + encodedGroup + '/participants',
@@ -5418,8 +5996,39 @@ function handleSyncGroupMembers_(payload) {
   };
 }
 
-function handleRechatWebhook_(payload) {
+function handleRechatWebhook_(payload, e) {
+  let lock = null;
   try {
+    // 1. Rate limit webhook masuk (cegah flooding)
+    const rlHook = checkRateLimit_('WEBHOOK', 'rechat', 120, 60);
+    if (!rlHook.allowed) {
+      return {
+        status: 'error',
+        code: 'RATE_LIMITED',
+        message: 'Terlalu banyak permintaan webhook.'
+      };
+    }
+
+    // 2. Verifikasi token rahasia webhook bila WEBHOOK_SECRET sudah diatur di Script Properties
+    const expectedSecret = getScriptSecret_(SECRET_PROP_WEBHOOK_SECRET);
+    if (expectedSecret) {
+      const qParams = (e && e.parameter) ? e.parameter : {};
+      const providedSecret = String(
+        qParams.webhookToken ||
+        qParams.token ||
+        (payload && payload.webhookSecret) ||
+        (payload && payload.token) ||
+        ''
+      ).trim();
+      if (!providedSecret || !constantTimeEqual_(providedSecret, expectedSecret)) {
+        return {
+          status: 'error',
+          code: 'UNAUTHORIZED_WEBHOOK',
+          message: 'Autentikasi webhook tidak valid.'
+        };
+      }
+    }
+
     const eventName = String(payload.event || '').trim().toLowerCase();
     const data = payload.data || {};
     const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -5430,7 +6039,7 @@ function handleRechatWebhook_(payload) {
     if (!targetGroupId) {
       return {
         status: 'success',
-        message: 'Webhook diterima, namun ID Grup WA Donatur belum diatur di Pengaturan.'
+        message: 'Webhook diterima, namun ID Grup WA Donatur belum diatur.'
       };
     }
 
@@ -5440,7 +6049,7 @@ function handleRechatWebhook_(payload) {
       chatId.indexOf('@g.us') !== -1 ||
       eventName.indexOf('group') !== -1;
 
-    if (!isGroupEvent || chatId !== targetGroupId) {
+    if (!isGroupEvent || !constantTimeEqual_(chatId, targetGroupId)) {
       return {
         status: 'success',
         message: 'Webhook diterima (bukan aktivitas pada Grup WA Donatur target).'
@@ -5466,11 +6075,31 @@ function handleRechatWebhook_(payload) {
       extractPhonesFromAnyJson_(data.participants, candidateSet);
     }
 
-    const phones = Object.keys(candidateSet);
+    const phones = Object.keys(candidateSet).sort();
     if (phones.length === 0) {
       return {
         status: 'success',
         message: 'Webhook grup diterima (tidak ada nomor peserta yang terdeteksi).'
+      };
+    }
+
+    // 3. Idempotency / anti-replay: hindari pemrosesan ganda event webhook identik dalam 10 menit
+    const eventNonce = String(data.id || data.message_id || data.timestamp || payload.timestamp || '').trim();
+    const replayFingerprint = sha256Hex_(eventName + '|' + chatId + '|' + eventNonce + '|' + phones.join(',')).substring(0, 32);
+    const replayCacheKey = 'WH_EVT_' + replayFingerprint;
+    const cache = CacheService.getScriptCache();
+    if (eventNonce && cache.get(replayCacheKey)) {
+      return {
+        status: 'success',
+        message: 'Webhook duplikat diabaikan.'
+      };
+    }
+
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) {
+      return {
+        status: 'error',
+        message: 'Server sedang sibuk memproses pembaruan lain.'
       };
     }
 
@@ -5483,7 +6112,7 @@ function handleRechatWebhook_(payload) {
     const waCol = indexMap.No_WA;
     const statusGrupCol = indexMap.Status_Grup_WA;
     if (!waCol || !statusGrupCol) {
-      return { status: 'success', message: 'Webhook grup diterima (kolom Status_Grup_WA belum tersedia).' };
+      return { status: 'success', message: 'Webhook grup diterima.' };
     }
 
     const isLeaveEvent =
@@ -5513,6 +6142,9 @@ function handleRechatWebhook_(payload) {
     if (updatedCount > 0) {
       SpreadsheetApp.flush();
     }
+    if (eventNonce) {
+      cache.put(replayCacheKey, '1', 600);
+    }
 
     return {
       status: 'success',
@@ -5521,8 +6153,16 @@ function handleRechatWebhook_(payload) {
   } catch (err) {
     return {
       status: 'error',
-      message: 'Gagal memproses webhook ReChat: ' + (err && err.message ? err.message : String(err))
+      message: safeClientErrorMessage_(err, 'Gagal memproses webhook masuk.')
     };
+  } finally {
+    if (lock) {
+      try {
+        lock.releaseLock();
+      } catch (releaseErr) {
+        Logger.log('Gagal melepas lock webhook: ' + releaseErr);
+      }
+    }
   }
 }
 
@@ -5547,13 +6187,16 @@ function handleSaveAdminAkses_(payload) {
   const rawOriginalNoWa = String(payload.originalNoWa || '').trim();
   const origWaCheck = validateAndNormalizeWA_(rawOriginalNoWa);
   const originalNoWa = origWaCheck.valid ? origWaCheck.normalized : rawOriginalNoWa;
-  const nama = String(payload.nama || '').trim();
+  const nama = sanitizeTextInput_(payload.nama, 100, false);
   const role = normalizeAdminRole_(payload.role);
   const status = normalizeStatusAktif_(payload.status || 'Aktif');
-  const catatan = String(payload.catatan || '').trim();
+  const catatan = sanitizeTextInput_(payload.catatan, 240, false);
 
   if (!rawWa || !nama) {
     return { status: 'error', message: 'Nomor HP / kode akses dan nama admin wajib diisi.' };
+  }
+  if (!isHashedSecret_(rawWa) && hasAuthInjectionPattern_(rawWa)) {
+    return { status: 'error', message: 'Nomor HP / kode akses mengandung karakter yang tidak diizinkan.' };
   }
 
   const waCheck = validateAndNormalizeWA_(rawWa);
@@ -5610,11 +6253,11 @@ function handleSaveAdminAkses_(payload) {
   }
 
   if (existingRow > 0) {
-    sheet.getRange(existingRow, waCol).setNumberFormat('@').setValue(savedIdentifier);
-    sheet.getRange(existingRow, namaCol).setValue(nama);
+    sheet.getRange(existingRow, waCol).setNumberFormat('@').setValue(sanitizeSheetCellValue_(savedIdentifier));
+    sheet.getRange(existingRow, namaCol).setValue(sanitizeSheetCellValue_(nama));
     sheet.getRange(existingRow, roleCol).setNumberFormat('@').setValue(role);
     sheet.getRange(existingRow, statusCol).setNumberFormat('@').setValue(status);
-    sheet.getRange(existingRow, catatanCol).setValue(catatan);
+    sheet.getRange(existingRow, catatanCol).setValue(sanitizeSheetCellValue_(catatan));
   } else {
     appendRowByHeaderMap_(sheet, {
       No_WA: savedIdentifier,
@@ -5753,6 +6396,35 @@ function getDriveTargetFolder_() {
 }
 
 function uploadAssetToDrive_(params) {
+  let base64Data = String(params.fileBase64 || '').trim();
+  let mimeType = String(params.fileMimeType || 'image/png').trim().toLowerCase();
+  const dataUriMatch = base64Data.match(/^data:([^;]+);base64,(.*)$/);
+  if (dataUriMatch) {
+    mimeType = String(dataUriMatch[1] || '').trim().toLowerCase();
+    base64Data = dataUriMatch[2];
+  }
+
+  const allowedMimes = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp'
+  };
+  if (!allowedMimes[mimeType]) {
+    throw new Error('SAFE_ERR:Format gambar aset tidak didukung. Gunakan PNG, JPG, atau WEBP.');
+  }
+
+  const bytes = Utilities.base64Decode(base64Data);
+  if (!bytes || bytes.length === 0) {
+    throw new Error('SAFE_ERR:File gambar aset tidak berisi data.');
+  }
+  if (bytes.length > MAX_UPLOAD_IMAGE_BYTES) {
+    throw new Error('SAFE_ERR:Ukuran gambar aset melebihi batas maksimal 4 MB.');
+  }
+  if (!verifyFileMagicBytes_(bytes, mimeType)) {
+    throw new Error('SAFE_ERR:Isi file tidak sesuai dengan format gambar yang diizinkan.');
+  }
+
   const rootFolder = getDriveTargetFolder_();
   let assetFolder = rootFolder;
   const subIter = rootFolder.getFoldersByName('Aset_Lembaga');
@@ -5766,19 +6438,11 @@ function uploadAssetToDrive_(params) {
     }
   }
 
-  let base64Data = params.fileBase64;
-  let mimeType = params.fileMimeType || 'image/png';
-  const dataUriMatch = base64Data.match(/^data:([^;]+);base64,(.*)$/);
-  if (dataUriMatch) {
-    mimeType = dataUriMatch[1];
-    base64Data = dataUriMatch[2];
-  }
-
-  const ext = resolveExtension_(mimeType, params.fileName);
+  const ext = allowedMimes[mimeType];
   const ts = Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd_HHmmss');
-  const finalFileName = (params.prefix || 'ASET') + '_' + ts + '.' + ext;
+  const safePrefix = sanitizeFileToken_(params.prefix || 'ASET').slice(0, 16) || 'ASET';
+  const finalFileName = safePrefix + '_' + ts + '.' + ext;
 
-  const bytes = Utilities.base64Decode(base64Data);
   const blob = Utilities.newBlob(bytes, mimeType, finalFileName);
   const file = assetFolder.createFile(blob);
 
@@ -5821,12 +6485,14 @@ function handleUploadBroadcastFlyer_(payload) {
   }
 
   const bytes = Utilities.base64Decode(base64Data);
-  const MAX_BYTES = 4 * 1024 * 1024;
   if (!bytes || bytes.length === 0) {
     return { status: 'error', message: 'File flyer tidak berisi data gambar.' };
   }
-  if (bytes.length > MAX_BYTES) {
+  if (bytes.length > MAX_UPLOAD_IMAGE_BYTES) {
     return { status: 'error', message: 'Ukuran flyer melebihi batas maksimal 4 MB.' };
+  }
+  if (!verifyFileMagicBytes_(bytes, mimeType)) {
+    return { status: 'error', message: 'Isi file flyer tidak valid atau tidak sesuai format gambar.' };
   }
 
   const rootFolder = getDriveTargetFolder_();
@@ -5870,10 +6536,10 @@ function handleUploadBroadcastFlyer_(payload) {
   };
 }
 
-function handleSaveInviteTemplates_(payload) {
+function handleSaveInviteTemplates_(payload, adminUser) {
   const rawList = Array.isArray(payload.waInviteTemplates) ? payload.waInviteTemplates : [];
   const clean = rawList
-    .map(function (t) { return String(t || '').trim(); })
+    .map(function (t) { return sanitizeTextInput_(t, 4000, true); })
     .filter(Boolean)
     .slice(0, 20);
 
@@ -5896,7 +6562,7 @@ function handleSaveInviteTemplates_(payload) {
     status: 'success',
     message: clean.length + ' variasi template ajakan donatur baru berhasil disimpan.',
     data: {
-      config: loadConfigObject_(ss)
+      config: sanitizeConfigForRole_(loadConfigObject_(ss), adminUser)
     }
   };
 }
@@ -5920,16 +6586,18 @@ function createTempReportGraphicForWa_(params) {
     'image/webp': 'webp'
   };
   if (!allowedMimes[mimeType]) {
-    throw new Error('Format gambar grafik tidak didukung. Hanya PNG, JPG, atau WEBP yang diperbolehkan.');
+    throw new Error('SAFE_ERR:Format gambar grafik tidak didukung. Hanya PNG, JPG, atau WEBP yang diperbolehkan.');
   }
 
   const bytes = Utilities.base64Decode(base64Data);
-  const MAX_BYTES = 4 * 1024 * 1024;
   if (!bytes || bytes.length === 0) {
-    throw new Error('Data gambar grafik kosong.');
+    throw new Error('SAFE_ERR:Data gambar grafik kosong.');
   }
-  if (bytes.length > MAX_BYTES) {
-    throw new Error('Ukuran gambar grafik melebihi batas maksimal 4 MB.');
+  if (bytes.length > MAX_UPLOAD_IMAGE_BYTES) {
+    throw new Error('SAFE_ERR:Ukuran gambar grafik melebihi batas maksimal 4 MB.');
+  }
+  if (!verifyFileMagicBytes_(bytes, mimeType)) {
+    throw new Error('SAFE_ERR:Isi file grafik tidak sesuai dengan format gambar yang diizinkan.');
   }
 
   const ext = allowedMimes[mimeType];
@@ -6059,17 +6727,38 @@ function cleanupExpiredTempGraphics_() {
 }
 
 function uploadBuktiToDrive_(params) {
-  const folder = getDriveTargetFolder_();
-
-  let base64Data = params.fileBase64;
-  let mimeType = params.fileMimeType || 'image/jpeg';
+  let base64Data = String(params.fileBase64 || '').trim();
+  let mimeType = String(params.fileMimeType || 'image/jpeg').trim().toLowerCase();
   const dataUriMatch = base64Data.match(/^data:([^;]+);base64,(.*)$/);
   if (dataUriMatch) {
-    mimeType = dataUriMatch[1];
+    mimeType = String(dataUriMatch[1] || '').trim().toLowerCase();
     base64Data = dataUriMatch[2];
   }
 
-  const ext = resolveExtension_(mimeType, params.fileName);
+  const allowedProofMimes = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp',
+    'application/pdf': 'pdf'
+  };
+  if (!allowedProofMimes[mimeType]) {
+    throw new Error('SAFE_ERR:Format file bukti transfer tidak didukung. Gunakan PNG, JPG, WEBP, atau PDF.');
+  }
+
+  const bytes = Utilities.base64Decode(base64Data);
+  if (!bytes || bytes.length === 0) {
+    throw new Error('SAFE_ERR:File bukti transfer tidak berisi data.');
+  }
+  if (bytes.length > MAX_UPLOAD_PROOF_BYTES) {
+    throw new Error('SAFE_ERR:Ukuran file bukti transfer melebihi batas maksimal 5 MB.');
+  }
+  if (!verifyFileMagicBytes_(bytes, mimeType)) {
+    throw new Error('SAFE_ERR:Isi file bukti transfer tidak valid atau tidak sesuai dengan tipe file yang dipilih.');
+  }
+
+  const folder = getDriveTargetFolder_();
+  const ext = allowedProofMimes[mimeType];
   const datePart = formatIsoDateCell_(params.tanggalTransfer) || Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   const bulanArr = Array.isArray(params.bulanList) && params.bulanList.length > 0 ? params.bulanList : [];
   const rawBulanToken = bulanArr.length > 1
@@ -6081,7 +6770,6 @@ function uploadBuktiToDrive_(params) {
 
   const finalFileName = datePart + '_' + bulanPart + '_' + namaBersih + '_' + nominalPart + '.' + ext;
 
-  const bytes = Utilities.base64Decode(base64Data);
   const blob = Utilities.newBlob(bytes, mimeType, finalFileName);
   const file = folder.createFile(blob);
 
@@ -6106,7 +6794,7 @@ function appendRowByHeaderMap_(sheet, valuesByHeader, textHeaders, currencyHeade
   for (let c = 0; c < headers.length; c++) {
     const hName = String(headers[c] || '').trim();
     if (hName && Object.prototype.hasOwnProperty.call(valuesByHeader, hName)) {
-      row.push(valuesByHeader[hName]);
+      row.push(sanitizeSheetCellValue_(valuesByHeader[hName]));
     } else {
       row.push('');
     }
@@ -6190,7 +6878,19 @@ function parseRequestBody_(e) {
   if (!raw) {
     return {};
   }
-  return JSON.parse(raw);
+  if (raw.length > MAX_REQUEST_BODY_BYTES) {
+    throw new Error('SAFE_ERR:Ukuran data permintaan terlalu besar. Perkecil ukuran file lalu coba lagi.');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error('SAFE_ERR:Format data permintaan tidak valid.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('SAFE_ERR:Format data permintaan tidak valid.');
+  }
+  return parsed;
 }
 
 function jsonResponse_(obj) {
@@ -6330,14 +7030,13 @@ function sanitizeFileToken_(token) {
 
 function resolveExtension_(mimeType, fileName) {
   const mime = String(mimeType || '').toLowerCase();
-  if (mime.indexOf('svg') !== -1) return 'svg';
   if (mime.indexOf('jpeg') !== -1 || mime.indexOf('jpg') !== -1) return 'jpg';
   if (mime.indexOf('png') !== -1) return 'png';
   if (mime.indexOf('webp') !== -1) return 'webp';
   if (mime.indexOf('pdf') !== -1) return 'pdf';
 
   const match = String(fileName || '').toLowerCase().match(/\.([a-z0-9]{2,5})$/);
-  if (match && ['jpg', 'jpeg', 'png', 'webp', 'pdf', 'svg'].indexOf(match[1]) !== -1) {
+  if (match && ['jpg', 'jpeg', 'png', 'webp', 'pdf'].indexOf(match[1]) !== -1) {
     return match[1] === 'jpeg' ? 'jpg' : match[1];
   }
   return 'png';

@@ -37,6 +37,7 @@ import {
   formatWADisplay,
   normalizeMinatGrup,
   normalizeStatusGrup,
+  sanitizeExternalUrl,
 } from '../utils/formatters';
 import { PaginationBar, slicePaginated } from './PaginationBar';
 
@@ -457,9 +458,9 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
               </>
             )}
           </button>
-          {config.waGroupLink && (
+          {sanitizeExternalUrl(config.waGroupLink) && (
             <a
-              href={config.waGroupLink}
+              href={sanitizeExternalUrl(config.waGroupLink)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap"

@@ -3554,10 +3554,22 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                           <span>Terkirim</span>
                         </span>
                       )}
+                      {item.status === 'Diproses' && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-sky-700 dark:text-sky-400">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          <span>Diproses</span>
+                        </span>
+                      )}
                       {item.status === 'Menunggu' && (
                         <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
                           <Clock className="h-3.5 w-3.5 shrink-0" />
                           <span>Menunggu</span>
+                        </span>
+                      )}
+                      {item.status === 'Dijeda' && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-400">
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>Dijeda</span>
                         </span>
                       )}
                       {item.status === 'Gagal' && (
@@ -3567,7 +3579,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                         </span>
                       )}
                       {item.status === 'Dibatalkan' && (
-                        <span className="text-slate-400 font-semibold">Dibatalkan</span>
+                        <span className="text-slate-400 font-semibold">Dihentikan</span>
                       )}
                       {item.keteranganHasil && (
                         <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 max-w-[180px] safe-wrap">

@@ -1210,6 +1210,7 @@ function doPost(e) {
       scheduleBroadcast: true,
       processQueue: true,
       cancelScheduledMessage: true,
+      updateQueueItems: true,
       uploadBroadcastFlyer: true,
       saveInviteTemplates: true,
       saveReportSettings: true
@@ -1327,6 +1328,9 @@ function doPost(e) {
         break;
       case 'cancelScheduledMessage':
         result = handleCancelScheduledMessage_(payload);
+        break;
+      case 'updateQueueItems':
+        result = handleUpdateQueueItems_(payload, verifiedAdmin);
         break;
       case 'uploadBroadcastFlyer':
         result = handleUploadBroadcastFlyer_(payload);
@@ -2813,26 +2817,62 @@ function getInitialData_() {
 function readAntreanList_(ss) {
   const sheet = ss.getSheetByName(SHEET_NAMES.ANTREAN);
   if (!sheet) return [];
-  const all = readSheetAsObjects_(sheet).map(function (row) {
-    return {
-      idAntrean: String(row.ID_Antrean || '').trim(),
+  const rawRows = readSheetAsObjects_(sheet);
+  const all = [];
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    const idAntrean = String(row.ID_Antrean || '').trim();
+    if (!idAntrean) continue;
+    const rawWa = String(row.No_WA || '').trim();
+    const isGroupTarget = rawWa.indexOf('@g.us') !== -1;
+    all.push({
+      idAntrean: idAntrean,
       waktuBuat: formatCellDateString_(row.Waktu_Buat),
       jadwalKirim: formatCellDateString_(row.Jadwal_Kirim),
       jenisPesan: String(row.Jenis_Pesan || 'Broadcast').trim(),
       idDonatur: String(row.ID_Donatur || '').trim(),
       namaDonatur: String(row.Nama_Donatur || '').trim(),
-      noWa: safeNormalizeOrKeep_(row.No_WA),
+      noWa: isGroupTarget ? rawWa : safeNormalizeOrKeep_(rawWa),
       isiPesan: String(row.Isi_Pesan || ''),
       mediaUrl: String(row.Media_Url || '').trim(),
       status: String(row.Status || 'Menunggu').trim(),
       keteranganHasil: String(row.Keterangan_Hasil || '').trim(),
-      waktuTerkirim: formatCellDateString_(row.Waktu_Terkirim)
-    };
-  }).filter(function (item) {
-    return item.idAntrean !== '';
+      waktuTerkirim: formatCellDateString_(row.Waktu_Terkirim),
+      _rowOrder: i
+    });
+  }
+
+  // Urutkan strictly dari yang paling terbaru (Waktu_Buat desc, lalu Jadwal_Kirim desc, lalu urutan baris desc)
+  all.sort(function (a, b) {
+    const keyA = a.waktuBuat || a.jadwalKirim || '';
+    const keyB = b.waktuBuat || b.jadwalKirim || '';
+    if (keyA !== keyB) return keyB.localeCompare(keyA);
+    if (a.jadwalKirim !== b.jadwalKirim) return (b.jadwalKirim || '').localeCompare(a.jadwalKirim || '');
+    return b._rowOrder - a._rowOrder;
   });
-  // Kembalikan 300 terbaru (urutan terbaru di atas)
-  return all.reverse().slice(0, 300);
+
+  // Pastikan seluruh item non-Terkirim (Diproses, Menunggu, Dijeda, Gagal, Dibatalkan) selalu ikut dikirim,
+  // ditambah hingga 300 riwayat Terkirim terbaru agar payload tetap ringan.
+  const activeOrIssue = [];
+  const sentRecent = [];
+  for (let j = 0; j < all.length; j++) {
+    const item = all[j];
+    delete item._rowOrder;
+    if (item.status === 'Terkirim') {
+      if (sentRecent.length < 300) sentRecent.push(item);
+    } else {
+      activeOrIssue.push(item);
+    }
+  }
+
+  const combined = activeOrIssue.concat(sentRecent);
+  combined.sort(function (a, b) {
+    const keyA = a.waktuBuat || a.jadwalKirim || '';
+    const keyB = b.waktuBuat || b.jadwalKirim || '';
+    if (keyA !== keyB) return keyB.localeCompare(keyA);
+    return (b.jadwalKirim || '').localeCompare(a.jadwalKirim || '');
+  });
+  return combined;
 }
 
 function computeJapriStats_(ss) {
@@ -2853,7 +2893,8 @@ function computeJapriStats_(ss) {
     const idAntrean = String(row.ID_Antrean || '').trim();
     if (!idAntrean) continue;
     const status = String(row.Status || 'Menunggu').trim();
-    if (status !== 'Terkirim' && status !== 'Menunggu') continue;
+    const isQueued = status === 'Menunggu' || status === 'Diproses' || status === 'Dijeda';
+    if (status !== 'Terkirim' && !isQueued) continue;
 
     const normWa = safeNormalizeOrKeep_(row.No_WA);
     const idDonatur = String(row.ID_Donatur || '').trim();
@@ -2867,7 +2908,7 @@ function computeJapriStats_(ss) {
         if (sentAt && (!entry.lastSentAt || sentAt > entry.lastSentAt)) {
           entry.lastSentAt = sentAt;
         }
-      } else if (status === 'Menunggu') {
+      } else if (isQueued) {
         entry.pendingCount++;
       }
     };
@@ -5212,12 +5253,16 @@ function processScheduledMessagesInternal_() {
       continue;
     }
 
+    sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue('Diproses');
+    if (ketCol) sheet.getRange(r + 1, ketCol).setValue('Sedang mengirim pesan...');
+    SpreadsheetApp.flush();
+
     const res = isGroupTarget
       ? sendWaGroupViaRechat_(noWa, isi, config, media)
       : sendWaViaRechat_(noWa, isi, config, media, '', isSingleMsgRekap);
     const doneTime = formatTimestamp_(new Date());
     sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue(res.ok ? 'Terkirim' : 'Gagal');
-    if (ketCol) sheet.getRange(r + 1, ketCol).setValue(res.detail);
+    if (ketCol) sheet.getRange(r + 1, ketCol).setValue(sanitizeSheetCellValue_(res.detail));
     if (sentCol && res.ok) sheet.getRange(r + 1, sentCol).setNumberFormat('@').setValue(doneTime);
     processed++;
 
@@ -5266,6 +5311,157 @@ function handleCancelScheduledMessage_(payload) {
     }
   }
   return { status: 'error', message: 'Antrean ' + idAntrean + ' tidak ditemukan.' };
+}
+
+function handleUpdateQueueItems_(payload, verifiedAdmin) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAMES.ANTREAN);
+  if (!sheet) {
+    return { status: 'error', message: 'Sheet antrean pesan tidak ditemukan.' };
+  }
+
+  const operation = String(payload.operation || '').trim().toLowerCase();
+  if (['pause', 'resume', 'stop', 'delete'].indexOf(operation) === -1) {
+    return { status: 'error', message: 'Operasi antrean tidak valid.' };
+  }
+
+  const rawIds = Array.isArray(payload.ids)
+    ? payload.ids
+    : payload.idAntrean
+    ? [payload.idAntrean]
+    : [];
+  const targetIdMap = {};
+  let requestedCount = 0;
+  for (let i = 0; i < rawIds.length && requestedCount < 500; i++) {
+    const cleanId = String(rawIds[i] || '').trim();
+    if (cleanId && !targetIdMap[cleanId]) {
+      targetIdMap[cleanId] = true;
+      requestedCount++;
+    }
+  }
+  if (requestedCount === 0) {
+    return { status: 'error', message: 'Pilih minimal 1 antrean notifikasi terlebih dahulu.' };
+  }
+
+  const indexMap = getHeaderIndexMap_(sheet);
+  const idCol = indexMap.ID_Antrean;
+  const statusCol = indexMap.Status;
+  const ketCol = indexMap.Keterangan_Hasil;
+  if (!idCol || !statusCol) {
+    return { status: 'error', message: 'Struktur kolom antrean pesan tidak lengkap.' };
+  }
+
+  const actorName = verifiedAdmin && verifiedAdmin.nama ? String(verifiedAdmin.nama).trim() : 'Pengurus';
+  const nowStr = formatTimestamp_(new Date());
+  const values = sheet.getDataRange().getValues();
+  let updatedCount = 0;
+  let deletedCount = 0;
+  let skippedCount = 0;
+  const rowsToDelete = [];
+
+  for (let r = 1; r < values.length; r++) {
+    const rowId = String(values[r][idCol - 1] || '').trim();
+    if (!rowId || !targetIdMap[rowId]) continue;
+
+    const currentStatus = String(values[r][statusCol - 1] || 'Menunggu').trim();
+    if (operation === 'pause') {
+      if (currentStatus === 'Menunggu' || currentStatus === 'Diproses') {
+        sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue('Dijeda');
+        if (ketCol) {
+          sheet
+            .getRange(r + 1, ketCol)
+            .setValue(sanitizeSheetCellValue_('Dijeda oleh ' + actorName + ' (' + nowStr + ')'));
+        }
+        updatedCount++;
+      } else {
+        skippedCount++;
+      }
+    } else if (operation === 'resume') {
+      if (currentStatus === 'Dijeda' || currentStatus === 'Gagal' || currentStatus === 'Dibatalkan') {
+        sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue('Menunggu');
+        if (ketCol) {
+          sheet
+            .getRange(r + 1, ketCol)
+            .setValue(sanitizeSheetCellValue_('Dilanjutkan/antre ulang oleh ' + actorName + ' (' + nowStr + ')'));
+        }
+        updatedCount++;
+      } else {
+        skippedCount++;
+      }
+    } else if (operation === 'stop') {
+      if (currentStatus === 'Menunggu' || currentStatus === 'Diproses' || currentStatus === 'Dijeda') {
+        sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue('Dibatalkan');
+        if (ketCol) {
+          sheet
+            .getRange(r + 1, ketCol)
+            .setValue(sanitizeSheetCellValue_('Dihentikan oleh ' + actorName + ' (' + nowStr + ')'));
+        }
+        updatedCount++;
+      } else {
+        skippedCount++;
+      }
+    } else if (operation === 'delete') {
+      if (currentStatus !== 'Terkirim') {
+        rowsToDelete.push(r + 1);
+      } else {
+        skippedCount++;
+      }
+    }
+  }
+
+  if (operation === 'delete' && rowsToDelete.length > 0) {
+    rowsToDelete.sort(function (a, b) {
+      return b - a;
+    });
+    for (let d = 0; d < rowsToDelete.length; d++) {
+      sheet.deleteRow(rowsToDelete[d]);
+      deletedCount++;
+    }
+  }
+
+  if (operation === 'resume' && updatedCount > 0) {
+    try {
+      ensureRecurringQueueTrigger_();
+    } catch (trigErr) {
+      Logger.log('Info trigger antrean saat resume: ' + trigErr);
+    }
+  }
+
+  if (updatedCount > 0 || deletedCount > 0) {
+    SpreadsheetApp.flush();
+  }
+
+  let msg = '';
+  if (operation === 'pause') {
+    msg = updatedCount > 0
+      ? updatedCount + ' notifikasi berhasil dijeda.'
+      : 'Tidak ada notifikasi berstatus Menunggu/Diproses yang dapat dijeda.';
+  } else if (operation === 'resume') {
+    msg = updatedCount > 0
+      ? updatedCount + ' notifikasi berhasil dilanjutkan kembali ke antrean.'
+      : 'Tidak ada notifikasi berstatus Dijeda/Gagal/Dihentikan yang dapat dilanjutkan.';
+  } else if (operation === 'stop') {
+    msg = updatedCount > 0
+      ? updatedCount + ' notifikasi berhasil dihentikan.'
+      : 'Tidak ada notifikasi aktif yang dapat dihentikan.';
+  } else {
+    msg = deletedCount > 0
+      ? deletedCount + ' draf/riwayat notifikasi berhasil dihapus.'
+      : 'Tidak ada draf notifikasi non-terkirim yang dapat dihapus.';
+  }
+
+  return {
+    status: 'success',
+    message: msg,
+    data: {
+      operation: operation,
+      updatedCount: updatedCount,
+      deletedCount: deletedCount,
+      skippedCount: skippedCount,
+      antreanPesan: readAntreanList_(ss),
+      japriStats: computeJapriStats_(ss)
+    }
+  };
 }
 
 // ==================== KONFIRMASI PEMBAYARAN ====================

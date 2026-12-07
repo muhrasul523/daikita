@@ -8,6 +8,7 @@ export type AdminTabKey =
   | 'dashboard'
   | 'grup_wa'
   | 'broadcast'
+  | 'riwayat_notifikasi'
   | 'akses_admin';
 
 export type TabKey = AdminTabKey | 'pendaftaran';
@@ -219,7 +220,15 @@ export interface Panitia {
   role: string; // Siap untuk pembagian role Publik / Admin / Super Admin
 }
 
-export type QueueStatus = 'Menunggu' | 'Terkirim' | 'Gagal' | 'Dibatalkan';
+export type QueueStatus =
+  | 'Menunggu'
+  | 'Diproses'
+  | 'Dijeda'
+  | 'Terkirim'
+  | 'Gagal'
+  | 'Dibatalkan';
+
+export type QueueControlOperation = 'pause' | 'resume' | 'stop' | 'delete';
 
 export interface ScheduledMessageItem {
   idAntrean: string;

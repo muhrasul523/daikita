@@ -1,20 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BellRing,
   CheckCircle2,
+  CheckSquare,
   Cloud,
   CloudOff,
   ExternalLink,
+  LayoutDashboard,
   LogOut,
   Maximize2,
+  Megaphone,
+  Menu,
+  MessageSquare,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ReceiptText,
   RefreshCw,
   Settings2,
   Shield,
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  UserCog,
+  Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -35,6 +47,7 @@ import {
   MinatGrupWa,
   NotifDeliveryResult,
   PublicPageKey,
+  QueueControlOperation,
   RegisterDonaturPayload,
   SaveAdminAksesPayload,
   SavePengaturanPayload,
@@ -58,6 +71,7 @@ import {
 import {
   bulkUpdateStatusGrupDonatur,
   cancelScheduledMessage,
+  controlQueueItems,
   deleteAdminAkses,
   fetchAdminData,
   fetchPublicConfig,
@@ -97,6 +111,7 @@ import { TabDonatur } from './components/TabDonatur';
 import { TabGrupWa } from './components/TabGrupWa';
 import { TabKonfirmasi } from './components/TabKonfirmasi';
 import { TabMutasi } from './components/TabMutasi';
+import { TabRiwayatNotifikasi } from './components/TabRiwayatNotifikasi';
 import { TabVerifikasi } from './components/TabVerifikasi';
 
 type RouteState =
@@ -169,15 +184,21 @@ function getSavedScreenWidth(): number {
   return DEFAULT_SCREEN_WIDTH_PCT;
 }
 
-const ADMIN_NAV_TABS: { key: AdminTabKey; label: string; superAdminOnly?: boolean }[] = [
-  { key: 'donatur', label: 'Donatur' },
-  { key: 'konfirmasi', label: 'Konfirmasi' },
-  { key: 'verifikasi', label: 'Verifikasi' },
-  { key: 'mutasi', label: 'Mutasi' },
-  { key: 'dashboard', label: 'Dashboard' },
-  { key: 'grup_wa', label: 'Grup WA' },
-  { key: 'broadcast', label: 'Broadcast' },
-  { key: 'akses_admin', label: 'Akses Admin', superAdminOnly: true },
+const ADMIN_NAV_TABS: {
+  key: AdminTabKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  superAdminOnly?: boolean;
+}[] = [
+  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { key: 'donatur', label: 'Donatur', icon: Users },
+  { key: 'konfirmasi', label: 'Konfirmasi', icon: Wallet },
+  { key: 'verifikasi', label: 'Verifikasi', icon: CheckSquare },
+  { key: 'mutasi', label: 'Mutasi', icon: ReceiptText },
+  { key: 'grup_wa', label: 'Grup WA', icon: MessageSquare },
+  { key: 'broadcast', label: 'Broadcast', icon: Megaphone },
+  { key: 'riwayat_notifikasi', label: 'Riwayat Notifikasi', icon: BellRing },
+  { key: 'akses_admin', label: 'Akses Admin', icon: UserCog, superAdminOnly: true },
 ];
 
 const WIDTH_PRESETS = [75, 85, 95, 100];
@@ -188,6 +209,8 @@ export default function App() {
   // Sesi admin disimpan HANYA di memory React (tidak di localStorage)
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTabKey>('dashboard');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getSavedTheme());
   const [screenWidthPct, setScreenWidthPct] = useState<number>(() => getSavedScreenWidth());
@@ -267,10 +290,21 @@ export default function App() {
       mutasi: 'Dakwah Pelosok - Mutasi',
       grup_wa: 'Dakwah Pelosok - Grup WA',
       broadcast: 'Dakwah Pelosok - Broadcast',
+      riwayat_notifikasi: 'Dakwah Pelosok - Riwayat Notifikasi',
       akses_admin: 'Dakwah Pelosok - Akses Admin',
     };
     document.title = adminTitleMap[activeTab] || 'Dakwah Pelosok - Admin';
   }, [route, adminSession, activeTab]);
+
+  // Tutup drawer sidebar mobile saat menekan tombol Escape
+  useEffect(() => {
+    if (!isMobileSidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobileSidebarOpen]);
 
   const navigateToPublic = useCallback((nextPage: PublicPageKey) => {
     try {
@@ -853,47 +887,51 @@ export default function App() {
       clearAdminSession(res.message);
       return { ok: false, detail: res.message };
     }
-    if (res.status === 'success' && res.data) {
-      const antreanItem = res.data.antreanItem;
-      if (antreanItem) {
-        setData((prev) => {
-          const nextAntrean = [antreanItem, ...(prev.antreanPesan || [])];
-          const nextStats: Record<string, JapriStatEntry> = { ...(prev.japriStats || {}) };
-          if (antreanItem.status === 'Terkirim') {
-            const normWa = normalizeWA(antreanItem.noWa) || String(antreanItem.noWa || '').trim();
-            const keys: string[] = [];
-            if (normWa) keys.push(normWa);
-            if (
-              antreanItem.idDonatur &&
-              antreanItem.idDonatur !== '-' &&
-              antreanItem.idDonatur !== 'MANUAL'
-            ) {
-              keys.push(`id:${antreanItem.idDonatur}`);
-            }
-            const sentAt = antreanItem.waktuTerkirim || antreanItem.jadwalKirim || '';
-            keys.forEach((k) => {
-              const cur = nextStats[k] || { sentCount: 0, pendingCount: 0 };
-              nextStats[k] = {
-                sentCount: cur.sentCount + 1,
-                pendingCount: cur.pendingCount,
-                lastSentAt: sentAt || cur.lastSentAt,
-              };
-            });
+    const antreanItem = res.data?.antreanItem;
+    if (antreanItem) {
+      setData((prev) => {
+        const nextAntrean = [antreanItem, ...(prev.antreanPesan || [])];
+        const nextStats: Record<string, JapriStatEntry> = { ...(prev.japriStats || {}) };
+        if (antreanItem.status === 'Terkirim') {
+          const normWa = normalizeWA(antreanItem.noWa) || String(antreanItem.noWa || '').trim();
+          const keys: string[] = [];
+          if (normWa) keys.push(normWa);
+          if (
+            antreanItem.idDonatur &&
+            antreanItem.idDonatur !== '-' &&
+            antreanItem.idDonatur !== 'MANUAL'
+          ) {
+            keys.push(`id:${antreanItem.idDonatur}`);
           }
-          return {
-            ...prev,
-            antreanPesan: nextAntrean,
-            japriStats: nextStats,
-          };
-        });
-      }
+          const sentAt = antreanItem.waktuTerkirim || antreanItem.jadwalKirim || '';
+          keys.forEach((k) => {
+            const cur = nextStats[k] || { sentCount: 0, pendingCount: 0 };
+            nextStats[k] = {
+              sentCount: cur.sentCount + 1,
+              pendingCount: cur.pendingCount,
+              lastSentAt: sentAt || cur.lastSentAt,
+            };
+          });
+        }
+        return {
+          ...prev,
+          antreanPesan: nextAntrean,
+          japriStats: nextStats,
+        };
+      });
+    }
+    if (res.status === 'success' && res.data) {
       return {
         ok: Boolean(res.data.ok),
         detail: res.data.detail || res.message,
         emailDetail: res.data.emailDetail,
       };
     }
-    return { ok: false, detail: res.message };
+    return {
+      ok: false,
+      detail: res.data?.detail || res.message,
+      emailDetail: res.data?.emailDetail,
+    };
   };
 
   const handleUploadBroadcastFlyer = async (
@@ -1085,10 +1123,62 @@ export default function App() {
     return false;
   };
 
+  const handleControlQueueItems = async (
+    operation: QueueControlOperation,
+    ids: string[]
+  ): Promise<boolean> => {
+    const res = await controlQueueItems(gasUrl, operation, ids, adminToken);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return false;
+    }
+    if (res.status === 'success') {
+      const nextStats = res.data?.japriStats;
+      setData((prev) => ({
+        ...prev,
+        antreanPesan: res.data?.antreanPesan ?? prev.antreanPesan,
+        japriStats: nextStats || prev.japriStats,
+      }));
+      const titleMap: Record<QueueControlOperation, string> = {
+        pause: 'Notifikasi dijeda',
+        resume: 'Notifikasi dilanjutkan',
+        stop: 'Notifikasi dihentikan',
+        delete: 'Draf notifikasi dihapus',
+      };
+      notify('success', titleMap[operation], res.message);
+      return true;
+    }
+    notify('error', 'Gagal memproses kontrol notifikasi', res.message);
+    return false;
+  };
+
   const pendingCount = useMemo(
     () => data.transaksi.filter((t) => t.statusVerifikasi === 'Pending').length,
     [data.transaksi]
   );
+
+  const notifPendingOrFailedCount = useMemo(
+    () =>
+      (data.antreanPesan || []).filter(
+        (item) =>
+          item.status === 'Diproses' ||
+          item.status === 'Menunggu' ||
+          item.status === 'Dijeda' ||
+          item.status === 'Gagal'
+      ).length,
+    [data.antreanPesan]
+  );
+
+  const activeNavItem = useMemo(
+    () => visibleAdminTabs.find((t) => t.key === activeTab) || visibleAdminTabs[0],
+    [visibleAdminTabs, activeTab]
+  );
+
+  const handleSelectAdminMenu = useCallback((key: AdminTabKey) => {
+    setActiveTab(key);
+    setIsMobileSidebarOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const handleGoToKonfirmasi = useCallback((donatur: Donatur, targetMonth?: string) => {
     setPreselectedDonatur(donatur);
@@ -1200,505 +1290,707 @@ export default function App() {
     );
   }
 
-  // === ROUTE 3: WORKSPACE ADMIN & SUPER ADMIN ===
-  return (
-    <div className="min-h-screen flex flex-col text-slate-900 dark:text-slate-100">
-      {/* 3-Zone Top Bar */}
-      <header className="glass-topbar sticky top-0 z-30">
-        <div
-          style={containerWidthStyle}
-          className="mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3 md:gap-6 transition-[width] duration-200"
-        >
-          {/* Zone 1: Brand Logo & Role */}
+  // === ROUTE 3: WORKSPACE ADMIN & SUPER ADMIN (LEFT SIDEBAR MENU) ===
+  const ActiveNavIcon = activeNavItem?.icon || LayoutDashboard;
+
+  const renderSidebarNavItems = (collapsed: boolean) => (
+    <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1" aria-label="Menu Utama Admin">
+      {visibleAdminTabs.map((tab) => {
+        const Icon = tab.icon;
+        const isActive = activeTab === tab.key;
+        const badgeCount =
+          tab.key === 'verifikasi'
+            ? pendingCount
+            : tab.key === 'riwayat_notifikasi'
+            ? notifPendingOrFailedCount
+            : 0;
+
+        return (
           <button
+            key={tab.key}
             type="button"
-            onClick={() => setActiveTab('dashboard')}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-xl"
+            onClick={() => handleSelectAdminMenu(tab.key)}
+            title={collapsed ? tab.label : undefined}
+            aria-current={isActive ? 'page' : undefined}
+            className={`group relative w-full flex items-center ${
+              collapsed ? 'justify-center px-2' : 'justify-between px-3'
+            } py-2.5 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
+              isActive
+                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-emerald-50/80 dark:hover:bg-slate-800/80 hover:text-emerald-800 dark:hover:text-white'
+            }`}
           >
-            {resolvedLogoSrc && !logoImgFailed ? (
-              <img
-                src={resolvedLogoSrc}
-                alt={`Logo ${data.config.namaLembaga}`}
-                referrerPolicy="no-referrer"
-                onError={() => {
-                  if (!logoFallbackTried && data.config.logoUrl) {
-                    setLogoFallbackTried(true);
-                  } else {
-                    setLogoImgFailed(true);
-                  }
-                }}
-                className="h-8 w-8 rounded-xl object-contain bg-white/90 p-0.5 shadow-sm shrink-0"
-              />
-            ) : (
-              <span
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-600 via-teal-600 to-sky-600 text-white shadow-sm shrink-0"
-                aria-hidden="true"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  className="h-4 w-4"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                >
-                  <path d="M12 3L4 8v8l8 5 8-5V8l-8-5z" strokeLinejoin="round" />
-                  <path d="M12 8v8M8 12h8" strokeLinecap="round" />
-                </svg>
-              </span>
-            )}
-            <div className="min-w-0">
-              <span className="block text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white leading-tight">
-                {APP_BRAND_NAME}
-              </span>
-              <span className="block text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 leading-tight">
-                {adminSession.admin.role}
-              </span>
-            </div>
-          </button>
-
-          {/* Zone 2: Desktop Single-Line Navigation Links (No Scrollbar Overflow) */}
-          <nav
-            className="hidden xl:flex items-center gap-4 2xl:gap-6 h-full"
-            aria-label="Navigasi Admin"
-          >
-            {visibleAdminTabs.map((tab) => {
-              const isActive = activeTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  className={`relative h-16 inline-flex items-center text-xs 2xl:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    isActive
-                      ? 'text-emerald-800 dark:text-emerald-300'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <span>
-                    {tab.label}
-                    {tab.key === 'verifikasi' && pendingCount > 0 ? ` (${pendingCount})` : ''}
-                  </span>
-                  {isActive && (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-gradient-to-r from-emerald-500 to-sky-500" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: Compact Display Toggle, Super Admin Settings & Logout */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowUtilityBar((v) => !v)}
-              aria-expanded={showUtilityBar}
-              className={`relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                showUtilityBar
-                  ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200'
-                  : 'border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-800/85 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800'
-              }`}
-              title={
-                isSuperAdmin
-                  ? 'Atur tema, lebar tampilan, dan sinkronisasi'
-                  : 'Atur tema dan lebar tampilan'
-              }
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">Tampilan</span>
-              {isSuperAdmin && connectionStatus !== 'connected' && (
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    connectionStatus === 'error' ? 'bg-rose-500' : 'bg-sky-500'
-                  }`}
-                  aria-hidden="true"
-                />
-              )}
-            </button>
-
-            {isSuperAdmin && (
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Settings2 className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">Pengaturan</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleAdminLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/80 dark:bg-rose-950/40 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              title="Keluar dari sesi admin"
-            >
-              <LogOut className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">Keluar</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main
-        style={containerWidthStyle}
-        className="flex-1 mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5 transition-[width] duration-200 min-w-0"
-      >
-        {/* Mobile & Tablet Navigation (below xl) */}
-        <div
-          className="xl:hidden grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl glass-surface p-1.5"
-          role="tablist"
-          aria-label="Navigasi Admin Mobile"
-        >
-          {visibleAdminTabs.map((tab) => {
-            const isActive = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveTab(tab.key)}
-                className={`rounded-xl px-3 py-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Icon
+                className={`h-4 w-4 shrink-0 ${
                   isActive
-                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    ? 'text-white'
+                    : 'text-slate-500 dark:text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-300'
+                }`}
+              />
+              {!collapsed && <span className="truncate">{tab.label}</span>}
+            </span>
+
+            {badgeCount > 0 && !collapsed && (
+              <span
+                className={`inline-flex min-w-[20px] h-5 items-center justify-center rounded-lg px-1.5 text-[10px] font-bold tabular-nums shrink-0 ${
+                  isActive
+                    ? 'bg-white/20 text-white'
+                    : tab.key === 'riwayat_notifikasi'
+                    ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                    : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
                 }`}
               >
-                {tab.label}
-                {tab.key === 'verifikasi' && pendingCount > 0 ? ` (${pendingCount})` : ''}
-              </button>
-            );
-          })}
+                {badgeCount > 99 ? '99+' : badgeCount}
+              </span>
+            )}
+
+            {badgeCount > 0 && collapsed && (
+              <span
+                className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ${
+                  tab.key === 'riwayat_notifikasi' ? 'bg-rose-500' : 'bg-amber-500'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        );
+      })}
+    </nav>
+  );
+
+  const renderBrandBlock = (collapsed: boolean) => (
+    <button
+      type="button"
+      onClick={() => handleSelectAdminMenu('dashboard')}
+      className={`flex items-center ${
+        collapsed ? 'justify-center' : 'gap-2.5'
+      } text-left min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-xl`}
+    >
+      {resolvedLogoSrc && !logoImgFailed ? (
+        <img
+          src={resolvedLogoSrc}
+          alt={`Logo ${data.config.namaLembaga}`}
+          referrerPolicy="no-referrer"
+          onError={() => {
+            if (!logoFallbackTried && data.config.logoUrl) {
+              setLogoFallbackTried(true);
+            } else {
+              setLogoImgFailed(true);
+            }
+          }}
+          className="h-9 w-9 rounded-xl object-contain bg-white/95 p-0.5 shadow-sm shrink-0"
+        />
+      ) : (
+        <span
+          className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-600 via-teal-600 to-sky-600 text-white shadow-sm shrink-0"
+          aria-hidden="true"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="h-4 w-4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          >
+            <path d="M12 3L4 8v8l8 5 8-5V8l-8-5z" strokeLinejoin="round" />
+            <path d="M12 8v8M8 12h8" strokeLinecap="round" />
+          </svg>
+        </span>
+      )}
+      {!collapsed && (
+        <div className="min-w-0">
+          <span className="block text-sm font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+            {APP_BRAND_NAME}
+          </span>
+          <span className="block text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 leading-tight truncate">
+            {adminSession.admin.role} · {adminSession.admin.nama}
+          </span>
+        </div>
+      )}
+    </button>
+  );
+
+  return (
+    <div className="min-h-screen flex text-slate-900 dark:text-slate-100">
+      {/* Desktop Left Sidebar (lg+) */}
+      <aside
+        className={`hidden lg:flex flex-col sticky top-0 h-screen shrink-0 z-30 border-r border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-950/85 backdrop-blur-md transition-[width] duration-200 ${
+          isSidebarCollapsed ? 'w-[76px]' : 'w-64'
+        }`}
+        aria-label="Sidebar Navigasi Admin"
+      >
+        {/* Sidebar Brand Header */}
+        <div
+          className={`h-16 flex items-center border-b border-slate-200/70 dark:border-slate-800/90 ${
+            isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+          }`}
+        >
+          {renderBrandBlock(isSidebarCollapsed)}
         </div>
 
-        {/* Utility Bar (Hidden by default, toggled via Tampilan; sync controls strictly Super Admin only) */}
-        {showUtilityBar && (
-          <div className="glass-surface rounded-2xl px-4 sm:px-5 py-3.5 space-y-3">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex items-start sm:items-center gap-3 min-w-0">
-                {isSuperAdmin &&
-                  (connectionStatus === 'connected' ? (
-                    <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
-                  ) : connectionStatus === 'error' ? (
-                    <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
-                  ) : (
-                    <CloudOff className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5 sm:mt-0" />
-                  ))}
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-xs font-bold text-slate-900 dark:text-slate-100 safe-wrap">
-                      {adminSession.admin.nama}
-                    </p>
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-200">
-                      {isSuperAdmin ? (
-                        <ShieldCheck className="h-3 w-3 shrink-0" />
-                      ) : (
-                        <Shield className="h-3 w-3 shrink-0" />
-                      )}
-                      {adminSession.admin.role}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
-                    {isSuperAdmin ? (
-                      <>
-                        <span
-                          className={
-                            connectionStatus === 'connected'
-                              ? 'font-semibold text-emerald-700 dark:text-emerald-400'
-                              : connectionStatus === 'error'
-                              ? 'font-semibold text-rose-700 dark:text-rose-400'
-                              : 'font-semibold text-sky-700 dark:text-sky-400'
-                          }
-                        >
-                          {connectionStatus === 'connected'
-                            ? `Sinkronisasi Aktif · Program ${APP_PROGRAM_FOCUS}`
-                            : connectionStatus === 'error'
-                            ? 'Koneksi Layanan Gagal'
-                            : `Mode Lokal (Offline) · Program ${APP_PROGRAM_FOCUS}`}
-                        </span>
-                        {connectionError ? ` · ${connectionError}` : ''}
-                      </>
-                    ) : (
-                      <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                        Program {APP_PROGRAM_FOCUS}
-                      </span>
-                    )}
-                  </p>
-                </div>
-              </div>
+        {/* Vertical Navigation Links */}
+        {renderSidebarNavItems(isSidebarCollapsed)}
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div
-                  className="inline-flex items-center rounded-xl bg-slate-100/90 dark:bg-slate-800/90 p-1"
-                  role="group"
-                  aria-label="Pilihan Tema Tampilan"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setThemeMode('system')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      themeMode === 'system'
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                    title="Ikuti tema perangkat"
-                  >
-                    <Monitor className="h-3.5 w-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Perangkat</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setThemeMode('light')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      themeMode === 'light'
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                    title="Tema Terang"
-                  >
-                    <Sun className="h-3.5 w-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Terang</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setThemeMode('dark')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      themeMode === 'dark'
-                        ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                    title="Tema Gelap"
-                  >
-                    <Moon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Gelap</span>
-                  </button>
-                </div>
+        {/* Sidebar Footer Quick Actions */}
+        <div className="border-t border-slate-200/70 dark:border-slate-800/90 p-2.5 space-y-1">
+          <button
+            type="button"
+            onClick={() => navigateToPublic('daftar')}
+            title={isSidebarCollapsed ? 'Buka Portal Donatur' : undefined}
+            className={`w-full flex items-center ${
+              isSidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            } py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer`}
+          >
+            <ExternalLink className="h-4 w-4 shrink-0" />
+            {!isSidebarCollapsed && <span className="truncate">Portal Donatur</span>}
+          </button>
 
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              title={isSidebarCollapsed ? 'Pengaturan Lembaga & Sistem' : undefined}
+              className={`w-full flex items-center ${
+                isSidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+              } py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer`}
+            >
+              <Settings2 className="h-4 w-4 shrink-0" />
+              {!isSidebarCollapsed && <span className="truncate">Pengaturan</span>}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleAdminLogout}
+            title={isSidebarCollapsed ? 'Keluar dari sesi admin' : undefined}
+            className={`w-full flex items-center ${
+              isSidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            } py-2 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer`}
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!isSidebarCollapsed && <span className="truncate">Keluar</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile & Tablet Left Slide-Over Drawer (< lg) */}
+      {isMobileSidebarOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu Navigasi Admin"
+        >
+          <div
+            className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
+            onClick={() => setIsMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 flex flex-col w-72 max-w-[84vw] h-full bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 shadow-2xl">
+            <div className="h-16 flex items-center justify-between gap-2 px-4 border-b border-slate-200/80 dark:border-slate-800">
+              {renderBrandBlock(false)}
+              <button
+                type="button"
+                onClick={() => setIsMobileSidebarOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white shrink-0 cursor-pointer"
+                aria-label="Tutup menu navigasi"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {renderSidebarNavItems(false)}
+
+            <div className="border-t border-slate-200/80 dark:border-slate-800 p-3 space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileSidebarOpen(false);
+                  navigateToPublic('daftar');
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <ExternalLink className="h-4 w-4 shrink-0" />
+                <span>Portal Donatur</span>
+              </button>
+
+              {isSuperAdmin && (
                 <button
                   type="button"
-                  onClick={() => setShowDisplayControls((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors whitespace-nowrap cursor-pointer ${
-                    showDisplayControls
-                      ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200'
-                      : 'border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
-                  }`}
-                  title="Atur persentase lebar layar"
+                  onClick={() => {
+                    setIsMobileSidebarOpen(false);
+                    setIsModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
-                  <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>Lebar {screenWidthPct}%</span>
+                  <Settings2 className="h-4 w-4 shrink-0" />
+                  <span>Pengaturan Lembaga</span>
                 </button>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => navigateToPublic('daftar')}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  <span>Portal Donatur</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileSidebarOpen(false);
+                  void handleAdminLogout();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span>Keluar</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
 
-                {isSuperAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => void loadAdminWorkspaceData(gasUrl, adminToken, true)}
-                    disabled={isLoadingAdmin}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 shrink-0 ${isLoadingAdmin ? 'animate-spin' : ''}`}
-                    />
-                    <span>{isLoadingAdmin ? 'Memuat...' : 'Sinkronkan'}</span>
-                  </button>
+      {/* Right Main Workspace Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Slim Sticky Top Bar */}
+        <header className="glass-topbar sticky top-0 z-20">
+          <div
+            style={containerWidthStyle}
+            className="mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3 transition-[width] duration-200"
+          >
+            {/* Left: Drawer / Sidebar Toggle + Current Active Menu Title */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsMobileSidebarOpen(true)}
+                className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-800/85 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+                aria-label="Buka menu navigasi"
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+                className="hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 hover:text-emerald-700 dark:hover:text-emerald-300 shrink-0 cursor-pointer"
+                title={isSidebarCollapsed ? 'Perlebar menu samping' : 'Ringkas menu samping'}
+                aria-label={isSidebarCollapsed ? 'Perlebar menu samping' : 'Ringkas menu samping'}
+              >
+                {isSidebarCollapsed ? (
+                  <PanelLeftOpen className="h-4 w-4" />
+                ) : (
+                  <PanelLeftClose className="h-4 w-4" />
                 )}
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShowUtilityBar(false)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                  title="Sembunyikan bilah tampilan"
-                  aria-label="Sembunyikan bilah tampilan"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800 shrink-0">
+                  <ActiveNavIcon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <span className="block text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+                    {activeNavItem?.label || 'Dashboard'}
+                  </span>
+                  <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
+                    {APP_BRAND_NAME} · {adminSession.admin.role}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {showDisplayControls && (
-              <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <label
-                    htmlFor="screen-width-slider"
-                    className="text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-                  >
-                    Lebar Tampilan ({screenWidthPct}%)
-                  </label>
-                  <input
-                    id="screen-width-slider"
-                    type="range"
-                    min={60}
-                    max={100}
-                    step={1}
-                    value={screenWidthPct}
-                    onChange={(e) => setScreenWidthPct(Number(e.target.value))}
-                    className="w-full max-w-xs accent-emerald-600 cursor-pointer"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {WIDTH_PRESETS.map((pct) => (
-                    <button
-                      key={pct}
-                      type="button"
-                      onClick={() => setScreenWidthPct(pct)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors whitespace-nowrap cursor-pointer ${
-                        screenWidthPct === pct
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
-                      }`}
-                    >
-                      {pct}%
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Active Admin Tab View */}
-        {activeTab === 'donatur' && (
-          <TabDonatur
-            config={data.config}
-            donaturList={data.donatur}
-            transaksiList={data.transaksi}
-            adminName={adminSession.admin.nama}
-            isLoading={isLoadingAdmin}
-            onUpdateStatusDonatur={handleUpdateStatusDonatur}
-            onSubmitDonatur={handleRegisterDonatur}
-            onGoToKonfirmasiBulan={handleGoToKonfirmasi}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'konfirmasi' && (
-          <TabKonfirmasi
-            config={data.config}
-            donaturList={data.donatur}
-            transaksiList={data.transaksi}
-            adminName={adminSession.admin.nama}
-            preselectedDonatur={preselectedDonatur}
-            preselectedMonth={preselectedMonth}
-            onClearPreselected={handleClearPreselected}
-            onSubmitPembayaran={handleSubmitPembayaran}
-            onGoToPendaftaran={() => setActiveTab('donatur')}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'verifikasi' && (
-          <TabVerifikasi
-            config={data.config}
-            transaksiList={data.transaksi}
-            isLoading={isLoadingAdmin}
-            onVerifikasi={handleVerifikasiTransaksi}
-          />
-        )}
-
-        {activeTab === 'mutasi' && (
-          <TabMutasi transaksiList={data.transaksi} isLoading={isLoadingAdmin} />
-        )}
-
-        {activeTab === 'dashboard' && (
-          <TabDashboard
-            config={data.config}
-            donaturList={data.donatur}
-            transaksiList={data.transaksi}
-            isLoading={isLoadingAdmin}
-            onOpenMutasi={(view) => {
-              setActiveTab(view === 'donatur' ? 'donatur' : 'mutasi');
-            }}
-            onSendAdminGroupReport={handleSendAdminGroupReport}
-            onSaveReportSettings={handleSaveReportSettings}
-            onRunAutoReportNow={handleRunAutoReportNow}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'grup_wa' && (
-          <TabGrupWa
-            config={data.config}
-            donaturList={data.donatur}
-            isLoading={isLoadingAdmin}
-            connectionStatus={connectionStatus}
-            gasUrl={gasUrl}
-            onUpdateStatusGrup={handleUpdateStatusGrup}
-            onBulkUpdateStatusGrup={handleBulkUpdateStatusGrup}
-            onSyncGroupMembers={handleSyncGroupMembers}
-            onSendBroadcastSingle={handleSendBroadcastSingle}
-            onOpenSettings={isSuperAdmin ? () => setIsModalOpen(true) : undefined}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'broadcast' && (
-          <TabBroadcast
-            config={data.config}
-            donaturList={data.donatur}
-            transaksiList={data.transaksi}
-            antreanPesan={data.antreanPesan || []}
-            japriStats={data.japriStats}
-            connectionStatus={connectionStatus}
-            onSendBroadcastSingle={handleSendBroadcastSingle}
-            onUploadFlyer={handleUploadBroadcastFlyer}
-            onSaveInviteTemplates={handleSaveInviteTemplates}
-            onScheduleBroadcast={handleScheduleBroadcast}
-            onProcessQueue={handleProcessQueue}
-            onCancelScheduled={handleCancelScheduled}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'akses_admin' && isSuperAdmin && (
-          <TabAdminAkses
-            adminAksesList={data.adminAkses || []}
-            currentAdminWa={adminSession.admin.noWa}
-            onSaveAdminAkses={handleSaveAdminAkses}
-            onDeleteAdminAkses={handleDeleteAdminAkses}
-            onNotify={notify}
-          />
-        )}
-      </main>
-
-      <footer className="mt-10 border-t border-slate-200/70 dark:border-slate-800 bg-white/45 dark:bg-slate-950/45">
-        <div
-          style={containerWidthStyle}
-          className="mx-auto px-3 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400"
-        >
-          <p className="safe-wrap text-center sm:text-left">
-            <strong className="text-slate-700 dark:text-slate-200">
-              {data.config.namaLembaga}
-            </strong>{' '}
-            · Panel {adminSession.admin.role} ({adminSession.admin.nama})
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-4">
-            <button
-              type="button"
-              onClick={() => navigateToPublic('daftar')}
-              className="font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline whitespace-nowrap cursor-pointer"
-            >
-              Buka Portal Donatur
-            </button>
-            {isSuperAdmin && (
+            {/* Right: Compact Display Toggle, Super Admin Settings & Logout */}
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 hover:underline whitespace-nowrap cursor-pointer"
+                onClick={() => setShowUtilityBar((v) => !v)}
+                aria-expanded={showUtilityBar}
+                className={`relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  showUtilityBar
+                    ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200'
+                    : 'border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-800/85 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800'
+                }`}
+                title={
+                  isSuperAdmin
+                    ? 'Atur tema, lebar tampilan, dan sinkronisasi'
+                    : 'Atur tema dan lebar tampilan'
+                }
               >
-                Pengaturan Lembaga, Rekening, QRIS &amp; Notifikasi
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Tampilan</span>
+                {isSuperAdmin && connectionStatus !== 'connected' && (
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      connectionStatus === 'error' ? 'bg-rose-500' : 'bg-sky-500'
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
               </button>
-            )}
+
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Settings2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Pengaturan</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleAdminLogout}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/80 dark:bg-rose-950/40 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Keluar dari sesi admin"
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Keluar</span>
+              </button>
+            </div>
           </div>
-        </div>
-      </footer>
+        </header>
+
+        <main
+          style={containerWidthStyle}
+          className="flex-1 mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5 transition-[width] duration-200 min-w-0"
+        >
+          {/* Utility Bar (Hidden by default, toggled via Tampilan; sync controls strictly Super Admin only) */}
+          {showUtilityBar && (
+            <div className="glass-surface rounded-2xl px-4 sm:px-5 py-3.5 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                  {isSuperAdmin &&
+                    (connectionStatus === 'connected' ? (
+                      <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
+                    ) : connectionStatus === 'error' ? (
+                      <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+                    ) : (
+                      <CloudOff className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5 sm:mt-0" />
+                    ))}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs font-bold text-slate-900 dark:text-slate-100 safe-wrap">
+                        {adminSession.admin.nama}
+                      </p>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-200">
+                        {isSuperAdmin ? (
+                          <ShieldCheck className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <Shield className="h-3 w-3 shrink-0" />
+                        )}
+                        {adminSession.admin.role}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
+                      {isSuperAdmin ? (
+                        <>
+                          <span
+                            className={
+                              connectionStatus === 'connected'
+                                ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                : connectionStatus === 'error'
+                                ? 'font-semibold text-rose-700 dark:text-rose-400'
+                                : 'font-semibold text-sky-700 dark:text-sky-400'
+                            }
+                          >
+                            {connectionStatus === 'connected'
+                              ? `Sinkronisasi Aktif · Program ${APP_PROGRAM_FOCUS}`
+                              : connectionStatus === 'error'
+                              ? 'Koneksi Layanan Gagal'
+                              : `Mode Lokal (Offline) · Program ${APP_PROGRAM_FOCUS}`}
+                          </span>
+                          {connectionError ? ` · ${connectionError}` : ''}
+                        </>
+                      ) : (
+                        <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                          Program {APP_PROGRAM_FOCUS}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div
+                    className="inline-flex items-center rounded-xl bg-slate-100/90 dark:bg-slate-800/90 p-1"
+                    role="group"
+                    aria-label="Pilihan Tema Tampilan"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setThemeMode('system')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        themeMode === 'system'
+                          ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                      title="Ikuti tema perangkat"
+                    >
+                      <Monitor className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Perangkat</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setThemeMode('light')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        themeMode === 'light'
+                          ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                      title="Tema Terang"
+                    >
+                      <Sun className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Terang</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setThemeMode('dark')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        themeMode === 'dark'
+                          ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                      title="Tema Gelap"
+                    >
+                      <Moon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Gelap</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowDisplayControls((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors whitespace-nowrap cursor-pointer ${
+                      showDisplayControls
+                        ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200'
+                        : 'border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+                    }`}
+                    title="Atur persentase lebar layar"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Lebar {screenWidthPct}%</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => navigateToPublic('daftar')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    <span>Portal Donatur</span>
+                  </button>
+
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => void loadAdminWorkspaceData(gasUrl, adminToken, true)}
+                      disabled={isLoadingAdmin}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 shrink-0 ${isLoadingAdmin ? 'animate-spin' : ''}`}
+                      />
+                      <span>{isLoadingAdmin ? 'Memuat...' : 'Sinkronkan'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowUtilityBar(false)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    title="Sembunyikan bilah tampilan"
+                    aria-label="Sembunyikan bilah tampilan"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {showDisplayControls && (
+                <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <label
+                      htmlFor="screen-width-slider"
+                      className="text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      Lebar Tampilan ({screenWidthPct}%)
+                    </label>
+                    <input
+                      id="screen-width-slider"
+                      type="range"
+                      min={60}
+                      max={100}
+                      step={1}
+                      value={screenWidthPct}
+                      onChange={(e) => setScreenWidthPct(Number(e.target.value))}
+                      className="w-full max-w-xs accent-emerald-600 cursor-pointer"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {WIDTH_PRESETS.map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setScreenWidthPct(pct)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors whitespace-nowrap cursor-pointer ${
+                          screenWidthPct === pct
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Active Admin Menu View */}
+          {activeTab === 'donatur' && (
+            <TabDonatur
+              config={data.config}
+              donaturList={data.donatur}
+              transaksiList={data.transaksi}
+              adminName={adminSession.admin.nama}
+              isLoading={isLoadingAdmin}
+              onUpdateStatusDonatur={handleUpdateStatusDonatur}
+              onSubmitDonatur={handleRegisterDonatur}
+              onGoToKonfirmasiBulan={handleGoToKonfirmasi}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'konfirmasi' && (
+            <TabKonfirmasi
+              config={data.config}
+              donaturList={data.donatur}
+              transaksiList={data.transaksi}
+              adminName={adminSession.admin.nama}
+              preselectedDonatur={preselectedDonatur}
+              preselectedMonth={preselectedMonth}
+              onClearPreselected={handleClearPreselected}
+              onSubmitPembayaran={handleSubmitPembayaran}
+              onGoToPendaftaran={() => handleSelectAdminMenu('donatur')}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'verifikasi' && (
+            <TabVerifikasi
+              config={data.config}
+              transaksiList={data.transaksi}
+              isLoading={isLoadingAdmin}
+              onVerifikasi={handleVerifikasiTransaksi}
+            />
+          )}
+
+          {activeTab === 'mutasi' && (
+            <TabMutasi transaksiList={data.transaksi} isLoading={isLoadingAdmin} />
+          )}
+
+          {activeTab === 'dashboard' && (
+            <TabDashboard
+              config={data.config}
+              donaturList={data.donatur}
+              transaksiList={data.transaksi}
+              isLoading={isLoadingAdmin}
+              onOpenMutasi={(view) => {
+                handleSelectAdminMenu(view === 'donatur' ? 'donatur' : 'mutasi');
+              }}
+              onSendAdminGroupReport={handleSendAdminGroupReport}
+              onSaveReportSettings={handleSaveReportSettings}
+              onRunAutoReportNow={handleRunAutoReportNow}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'grup_wa' && (
+            <TabGrupWa
+              config={data.config}
+              donaturList={data.donatur}
+              isLoading={isLoadingAdmin}
+              connectionStatus={connectionStatus}
+              gasUrl={gasUrl}
+              onUpdateStatusGrup={handleUpdateStatusGrup}
+              onBulkUpdateStatusGrup={handleBulkUpdateStatusGrup}
+              onSyncGroupMembers={handleSyncGroupMembers}
+              onSendBroadcastSingle={handleSendBroadcastSingle}
+              onOpenSettings={isSuperAdmin ? () => setIsModalOpen(true) : undefined}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'broadcast' && (
+            <TabBroadcast
+              config={data.config}
+              donaturList={data.donatur}
+              transaksiList={data.transaksi}
+              antreanPesan={data.antreanPesan || []}
+              japriStats={data.japriStats}
+              connectionStatus={connectionStatus}
+              onSendBroadcastSingle={handleSendBroadcastSingle}
+              onUploadFlyer={handleUploadBroadcastFlyer}
+              onSaveInviteTemplates={handleSaveInviteTemplates}
+              onScheduleBroadcast={handleScheduleBroadcast}
+              onProcessQueue={handleProcessQueue}
+              onCancelScheduled={handleCancelScheduled}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'riwayat_notifikasi' && (
+            <TabRiwayatNotifikasi
+              antreanPesan={data.antreanPesan || []}
+              isLoading={isLoadingAdmin}
+              onRefresh={() => loadAdminWorkspaceData(gasUrl, adminToken, true)}
+              onProcessQueue={handleProcessQueue}
+              onControlQueueItems={handleControlQueueItems}
+              onGoToBroadcast={() => handleSelectAdminMenu('broadcast')}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'akses_admin' && isSuperAdmin && (
+            <TabAdminAkses
+              adminAksesList={data.adminAkses || []}
+              currentAdminWa={adminSession.admin.noWa}
+              onSaveAdminAkses={handleSaveAdminAkses}
+              onDeleteAdminAkses={handleDeleteAdminAkses}
+              onNotify={notify}
+            />
+          )}
+        </main>
+
+        <footer className="mt-10 border-t border-slate-200/70 dark:border-slate-800 bg-white/45 dark:bg-slate-950/45">
+          <div
+            style={containerWidthStyle}
+            className="mx-auto px-3 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400"
+          >
+            <p className="safe-wrap text-center sm:text-left">
+              <strong className="text-slate-700 dark:text-slate-200">
+                {data.config.namaLembaga}
+              </strong>{' '}
+              · Panel {adminSession.admin.role} ({adminSession.admin.nama})
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => navigateToPublic('daftar')}
+                className="font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Buka Portal Donatur
+              </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Pengaturan Lembaga, Rekening, QRIS &amp; Notifikasi
+                </button>
+              )}
+            </div>
+          </div>
+        </footer>
+      </div>
 
       {isSuperAdmin && (
         <ConnectionModal

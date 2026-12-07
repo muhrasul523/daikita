@@ -359,7 +359,14 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
         noWa: String(a.noWa || ''),
         isiPesan: String(a.isiPesan || ''),
         mediaUrl: String(a.mediaUrl || ''),
-        status: (['Menunggu', 'Terkirim', 'Gagal', 'Dibatalkan'].includes(a.status)
+        status: ([
+          'Menunggu',
+          'Diproses',
+          'Dijeda',
+          'Terkirim',
+          'Gagal',
+          'Dibatalkan',
+        ].includes(a.status)
           ? a.status
           : 'Menunggu') as QueueStatus,
         keteranganHasil: String(a.keteranganHasil || ''),
@@ -1900,6 +1907,150 @@ export async function cancelScheduledMessage(
     status: 'success',
     message: `Antrean ${idAntrean} dibatalkan.`,
     data: { idAntrean, antreanPesan: state.antreanPesan },
+  };
+}
+
+export async function controlQueueItems(
+  gasUrl: string,
+  operation: 'pause' | 'resume' | 'stop' | 'delete',
+  ids: string[],
+  adminToken?: string
+): Promise<
+  ApiResult<{
+    operation: string;
+    updatedCount: number;
+    deletedCount: number;
+    skippedCount?: number;
+    antreanPesan: ScheduledMessageItem[];
+    japriStats?: Record<string, JapriStatEntry>;
+  }>
+> {
+  const cleanIds = Array.from(new Set(ids.map((id) => String(id || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) {
+    return {
+      status: 'error',
+      message: 'Pilih minimal 1 antrean notifikasi terlebih dahulu.',
+    };
+  }
+
+  const url = gasUrl.trim();
+  if (url) {
+    try {
+      return await callGasPost(url, {
+        action: 'updateQueueItems',
+        adminToken: adminToken || '',
+        operation,
+        ids: cleanIds,
+      });
+    } catch (err) {
+      return {
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memperbarui status antrean notifikasi.',
+      };
+    }
+  }
+
+  const state = getLocalState();
+  const idSet = new Set(cleanIds);
+  const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  let updatedCount = 0;
+  let deletedCount = 0;
+  let skippedCount = 0;
+
+  if (operation === 'delete') {
+    const nextList: ScheduledMessageItem[] = [];
+    for (const item of state.antreanPesan || []) {
+      if (idSet.has(item.idAntrean)) {
+        if (item.status !== 'Terkirim') {
+          deletedCount++;
+          continue;
+        } else {
+          skippedCount++;
+        }
+      }
+      nextList.push(item);
+    }
+    state.antreanPesan = nextList;
+  } else {
+    state.antreanPesan = (state.antreanPesan || []).map((item) => {
+      if (!idSet.has(item.idAntrean)) return item;
+      if (operation === 'pause') {
+        if (item.status === 'Menunggu' || item.status === 'Diproses') {
+          updatedCount++;
+          return {
+            ...item,
+            status: 'Dijeda' as QueueStatus,
+            keteranganHasil: `Dijeda oleh pengurus (${nowStr})`,
+          };
+        }
+        skippedCount++;
+        return item;
+      }
+      if (operation === 'resume') {
+        if (
+          item.status === 'Dijeda' ||
+          item.status === 'Gagal' ||
+          item.status === 'Dibatalkan'
+        ) {
+          updatedCount++;
+          return {
+            ...item,
+            status: 'Menunggu' as QueueStatus,
+            keteranganHasil: `Dilanjutkan/antre ulang oleh pengurus (${nowStr})`,
+          };
+        }
+        skippedCount++;
+        return item;
+      }
+      // stop
+      if (
+        item.status === 'Menunggu' ||
+        item.status === 'Diproses' ||
+        item.status === 'Dijeda'
+      ) {
+        updatedCount++;
+        return {
+          ...item,
+          status: 'Dibatalkan' as QueueStatus,
+          keteranganHasil: `Dihentikan oleh pengurus (${nowStr})`,
+        };
+      }
+      skippedCount++;
+      return item;
+    });
+  }
+
+  saveLocalState(state);
+
+  const messageMap: Record<'pause' | 'resume' | 'stop' | 'delete', string> = {
+    pause:
+      updatedCount > 0
+        ? `${updatedCount} notifikasi berhasil dijeda.`
+        : 'Tidak ada notifikasi aktif yang dapat dijeda.',
+    resume:
+      updatedCount > 0
+        ? `${updatedCount} notifikasi berhasil dilanjutkan kembali ke antrean.`
+        : 'Tidak ada notifikasi yang dapat dilanjutkan.',
+    stop:
+      updatedCount > 0
+        ? `${updatedCount} notifikasi berhasil dihentikan.`
+        : 'Tidak ada notifikasi aktif yang dapat dihentikan.',
+    delete:
+      deletedCount > 0
+        ? `${deletedCount} draf notifikasi berhasil dihapus.`
+        : 'Tidak ada draf notifikasi yang dapat dihapus.',
+  };
+
+  return {
+    status: 'success',
+    message: messageMap[operation],
+    data: {
+      operation,
+      updatedCount,
+      deletedCount,
+      skippedCount,
+      antreanPesan: state.antreanPesan || [],
+    },
   };
 }
 

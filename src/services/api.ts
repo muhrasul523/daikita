@@ -1,13 +1,25 @@
 import {
+  APP_BRAND_NAME,
+  APP_PROGRAM_FOCUS,
   DEFAULT_ADMIN_AKSES,
+  DEFAULT_ADMIN_LOGIN_SUBTITLE,
+  DEFAULT_ADMIN_LOGIN_TITLE,
   DEFAULT_AUTO_REPORT_CONFIG,
+  DEFAULT_BROWSER_TITLE_FORMAT,
   DEFAULT_CONFIG,
+  DEFAULT_EMAIL_FOOTER_NOTE,
   DEFAULT_EMAIL_TEMPLATE_DAFTAR,
   DEFAULT_EMAIL_TEMPLATE_REMINDER,
   DEFAULT_GAS_URL,
   DEFAULT_LOGO_URL,
   DEFAULT_PANITIA,
+  DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+  DEFAULT_PUBLIC_BAYAR_TITLE,
+  DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+  DEFAULT_PUBLIC_DAFTAR_TITLE,
   DEFAULT_REPORT_TEMPLATES,
+  DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
+  DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
   DEFAULT_WA_FOLLOWUP_TEMPLATES,
   DEFAULT_WA_INVITE_TEMPLATES,
   DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE,
@@ -22,6 +34,7 @@ import {
   AdminSession,
   ApiResult,
   AppDataState,
+  AutoReportHealth,
   AutoReportScheduleConfig,
   Donatur,
   DonorLookupResult,
@@ -37,6 +50,7 @@ import {
   ReportTemplatesMap,
   ReportTypeKey,
   SaveAdminAksesPayload,
+  SaveAppTextsAndNotifPayload,
   SavePengaturanPayload,
   SaveReportSettingsPayload,
   ScheduleBroadcastItemPayload,
@@ -389,14 +403,53 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
       ? rawCfg.emailTemplateReminder
       : DEFAULT_EMAIL_TEMPLATE_REMINDER;
 
+  const rawHealth = rawCfg?.autoReportHealth as Partial<AutoReportHealth> | undefined;
+  const normalizedHealth: AutoReportHealth | undefined =
+    rawHealth && typeof rawHealth === 'object'
+      ? {
+          triggerInstalled: Boolean(rawHealth.triggerInstalled),
+          recurringTriggerActive: Boolean(rawHealth.recurringTriggerActive),
+          dedicatedReportTriggerActive: Boolean(rawHealth.dedicatedReportTriggerActive),
+          triggerCount: Number(rawHealth.triggerCount) || 0,
+          hasWaApiKey: Boolean(rawHealth.hasWaApiKey),
+          hasDestination: Boolean(rawHealth.hasDestination),
+          effectiveDestinationLabel: String(rawHealth.effectiveDestinationLabel || 'Belum diatur').trim(),
+          serverTimeWib: String(rawHealth.serverTimeWib || '').trim(),
+          todayIso: String(rawHealth.todayIso || '').trim(),
+          alreadySentToday: Boolean(rawHealth.alreadySentToday),
+          triggerError: String(rawHealth.triggerError || '').trim() || undefined,
+        }
+      : undefined;
+
   const config: LembagaConfig = rawCfg
     ? {
         ...DEFAULT_CONFIG,
         ...rawCfg,
         namaLembaga:
           sanitizeLegacyBrandText(rawCfg.namaLembaga) || DEFAULT_CONFIG.namaLembaga,
+        appBrandName:
+          sanitizeLegacyBrandText(rawCfg.appBrandName) ||
+          sanitizeLegacyBrandText(rawCfg.namaLembaga) ||
+          APP_BRAND_NAME,
+        appProgramFocus:
+          sanitizeLegacyBrandText(rawCfg.appProgramFocus) || APP_PROGRAM_FOCUS,
         tagline: sanitizeLegacyBrandText(rawCfg.tagline) || DEFAULT_CONFIG.tagline,
         logoUrl: rawCfg.logoUrl || DEFAULT_LOGO_URL,
+        faviconUrl: String(rawCfg.faviconUrl || '').trim(),
+        browserTitleFormat:
+          String(rawCfg.browserTitleFormat || '').trim() || DEFAULT_BROWSER_TITLE_FORMAT,
+        publicDaftarTitle:
+          String(rawCfg.publicDaftarTitle || '').trim() || DEFAULT_PUBLIC_DAFTAR_TITLE,
+        publicDaftarSubtitle:
+          String(rawCfg.publicDaftarSubtitle || '').trim() || DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+        publicBayarTitle:
+          String(rawCfg.publicBayarTitle || '').trim() || DEFAULT_PUBLIC_BAYAR_TITLE,
+        publicBayarSubtitle:
+          String(rawCfg.publicBayarSubtitle || '').trim() || DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+        adminLoginTitle:
+          String(rawCfg.adminLoginTitle || '').trim() || DEFAULT_ADMIN_LOGIN_TITLE,
+        adminLoginSubtitle:
+          String(rawCfg.adminLoginSubtitle || '').trim() || DEFAULT_ADMIN_LOGIN_SUBTITLE,
         qrisUrl: rawCfg.qrisUrl || '',
         qrisMerchantName:
           sanitizeLegacyBrandText(rawCfg.qrisMerchantName) || DEFAULT_CONFIG.qrisMerchantName,
@@ -445,6 +498,12 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
           Array.isArray(rawCfg.waInviteTemplates) && rawCfg.waInviteTemplates.length > 0
             ? rawCfg.waInviteTemplates
             : DEFAULT_WA_INVITE_TEMPLATES,
+        waAdminRegisterTemplate:
+          String(rawCfg.waAdminRegisterTemplate || '').trim() ||
+          DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
+        waAdminPaymentTemplate:
+          String(rawCfg.waAdminPaymentTemplate || '').trim() ||
+          DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
         showWaGroupPublic:
           typeof rawCfg.showWaGroupPublic === 'boolean'
             ? rawCfg.showWaGroupPublic
@@ -474,12 +533,15 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
         emailSenderAlias: rawCfg.emailSenderAlias || DEFAULT_CONFIG.emailSenderAlias,
         emailSenderName:
           sanitizeLegacyBrandText(rawCfg.emailSenderName) || DEFAULT_CONFIG.emailSenderName,
+        emailFooterNote:
+          String(rawCfg.emailFooterNote || '').trim() || DEFAULT_EMAIL_FOOTER_NOTE,
         emailTemplateDaftar: emailDaftar,
         emailTemplateReminder: emailReminder,
         emailTemplates: [emailDaftar, emailReminder],
         reportTemplates: normalizeReportTemplates(rawCfg.reportTemplates),
         reportTargets: normalizeReportTargets(rawCfg.reportTargets),
         autoReportConfig: normalizeAutoReportConfig(rawCfg.autoReportConfig),
+        autoReportHealth: normalizedHealth,
       }
     : DEFAULT_CONFIG;
 
@@ -2109,6 +2171,7 @@ export async function savePengaturan(
       : DEFAULT_EMAIL_TEMPLATE_REMINDER;
 
   const updatedConfig: LembagaConfig = {
+    ...state.config,
     namaLembaga: sanitizeLegacyBrandText(payload.namaLembaga.trim()) || DEFAULT_CONFIG.namaLembaga,
     tagline: sanitizeLegacyBrandText(payload.tagline.trim()) || DEFAULT_CONFIG.tagline,
     logoUrl: payload.logoBase64 || payload.logoUrl || '',
@@ -2179,6 +2242,270 @@ export async function savePengaturan(
     status: 'success',
     message: 'Pengaturan aplikasi berhasil disimpan (Mode Lokal).',
     data: { config: updatedConfig },
+  };
+}
+
+export async function saveAppTextsAndNotif(
+  gasUrl: string,
+  payload: SaveAppTextsAndNotifPayload,
+  adminToken?: string
+): Promise<ApiResult<{ config: LembagaConfig }>> {
+  const url = gasUrl.trim();
+  if (url) {
+    try {
+      const res = await callGasPost<{ config: LembagaConfig }>(url, {
+        action: 'saveAppTextsAndNotif',
+        adminToken: adminToken || '',
+        ...payload,
+      });
+      if (res.status === 'success' && res.data?.config) {
+        const norm = normalizeLoadedState({ config: res.data.config });
+        saveCachedPublicConfig({ config: { ...norm.config, waApiKey: '' }, panitia: [] });
+        return {
+          ...res,
+          data: { config: norm.config },
+        };
+      }
+      return res;
+    } catch (err) {
+      return {
+        status: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan teks tampilan dan format notifikasi.',
+      };
+    }
+  }
+
+  const state = getLocalState();
+  const nextEmailDaftar =
+    payload.emailTemplateDaftar?.subject.trim() && payload.emailTemplateDaftar?.body.trim()
+      ? {
+          subject: payload.emailTemplateDaftar.subject.trim(),
+          body: payload.emailTemplateDaftar.body.trim(),
+        }
+      : state.config.emailTemplateDaftar || DEFAULT_EMAIL_TEMPLATE_DAFTAR;
+  const nextEmailReminder =
+    payload.emailTemplateReminder?.subject.trim() && payload.emailTemplateReminder?.body.trim()
+      ? {
+          subject: payload.emailTemplateReminder.subject.trim(),
+          body: payload.emailTemplateReminder.body.trim(),
+        }
+      : state.config.emailTemplateReminder || DEFAULT_EMAIL_TEMPLATE_REMINDER;
+
+  const updatedConfig: LembagaConfig = {
+    ...state.config,
+    ...(payload.faviconUrl !== undefined ? { faviconUrl: payload.faviconUrl.trim() } : {}),
+    ...(payload.appBrandName !== undefined
+      ? { appBrandName: payload.appBrandName.trim() || APP_BRAND_NAME }
+      : {}),
+    ...(payload.appProgramFocus !== undefined
+      ? { appProgramFocus: payload.appProgramFocus.trim() || APP_PROGRAM_FOCUS }
+      : {}),
+    ...(payload.namaLembaga !== undefined
+      ? { namaLembaga: payload.namaLembaga.trim() || DEFAULT_CONFIG.namaLembaga }
+      : {}),
+    ...(payload.tagline !== undefined
+      ? { tagline: payload.tagline.trim() || DEFAULT_CONFIG.tagline }
+      : {}),
+    ...(payload.browserTitleFormat !== undefined
+      ? { browserTitleFormat: payload.browserTitleFormat.trim() || DEFAULT_BROWSER_TITLE_FORMAT }
+      : {}),
+    ...(payload.publicDaftarTitle !== undefined
+      ? { publicDaftarTitle: payload.publicDaftarTitle.trim() || DEFAULT_PUBLIC_DAFTAR_TITLE }
+      : {}),
+    ...(payload.publicDaftarSubtitle !== undefined
+      ? {
+          publicDaftarSubtitle:
+            payload.publicDaftarSubtitle.trim() || DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+        }
+      : {}),
+    ...(payload.publicBayarTitle !== undefined
+      ? { publicBayarTitle: payload.publicBayarTitle.trim() || DEFAULT_PUBLIC_BAYAR_TITLE }
+      : {}),
+    ...(payload.publicBayarSubtitle !== undefined
+      ? {
+          publicBayarSubtitle: payload.publicBayarSubtitle.trim() || DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+        }
+      : {}),
+    ...(payload.adminLoginTitle !== undefined
+      ? { adminLoginTitle: payload.adminLoginTitle.trim() || DEFAULT_ADMIN_LOGIN_TITLE }
+      : {}),
+    ...(payload.adminLoginSubtitle !== undefined
+      ? { adminLoginSubtitle: payload.adminLoginSubtitle.trim() || DEFAULT_ADMIN_LOGIN_SUBTITLE }
+      : {}),
+    ...(payload.catatanPembayaran !== undefined
+      ? { catatanPembayaran: payload.catatanPembayaran.trim() }
+      : {}),
+    ...(payload.callCenterLabel !== undefined
+      ? { callCenterLabel: payload.callCenterLabel.trim() || DEFAULT_CONFIG.callCenterLabel }
+      : {}),
+    ...(payload.enableWaNotif !== undefined ? { enableWaNotif: payload.enableWaNotif } : {}),
+    ...(payload.enableAdminWaGroupNotif !== undefined
+      ? { enableAdminWaGroupNotif: payload.enableAdminWaGroupNotif }
+      : {}),
+    ...(payload.waFollowupDelaySec !== undefined
+      ? {
+          waFollowupDelaySec:
+            payload.waFollowupDelaySec >= 15 && payload.waFollowupDelaySec <= 600
+              ? Math.round(payload.waFollowupDelaySec)
+              : 60,
+        }
+      : {}),
+    ...(Array.isArray(payload.waTemplates)
+      ? {
+          waTemplates:
+            payload.waTemplates.map((t) => t.trim()).filter(Boolean).length > 0
+              ? payload.waTemplates.map((t) => t.trim()).filter(Boolean)
+              : DEFAULT_WA_TEMPLATES,
+        }
+      : {}),
+    ...(Array.isArray(payload.waFollowupTemplates)
+      ? {
+          waFollowupTemplates:
+            payload.waFollowupTemplates.map((t) => t.trim()).filter(Boolean).length > 0
+              ? payload.waFollowupTemplates.map((t) => t.trim()).filter(Boolean)
+              : DEFAULT_WA_FOLLOWUP_TEMPLATES,
+        }
+      : {}),
+    ...(Array.isArray(payload.waReminderTemplates)
+      ? {
+          waReminderTemplates:
+            payload.waReminderTemplates.map((t) => t.trim()).filter(Boolean).length > 0
+              ? payload.waReminderTemplates.map((t) => t.trim()).filter(Boolean)
+              : DEFAULT_WA_REMINDER_TEMPLATES,
+        }
+      : {}),
+    ...(Array.isArray(payload.waInviteTemplates)
+      ? {
+          waInviteTemplates:
+            payload.waInviteTemplates.map((t) => t.trim()).filter(Boolean).length > 0
+              ? payload.waInviteTemplates.map((t) => t.trim()).filter(Boolean)
+              : DEFAULT_WA_INVITE_TEMPLATES,
+        }
+      : {}),
+    ...(payload.waManualConfirmTemplate !== undefined
+      ? {
+          waManualConfirmTemplate:
+            payload.waManualConfirmTemplate.trim() || DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE,
+        }
+      : {}),
+    ...(payload.waAdminRegisterTemplate !== undefined
+      ? {
+          waAdminRegisterTemplate:
+            payload.waAdminRegisterTemplate.trim() || DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
+        }
+      : {}),
+    ...(payload.waAdminPaymentTemplate !== undefined
+      ? {
+          waAdminPaymentTemplate:
+            payload.waAdminPaymentTemplate.trim() || DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
+        }
+      : {}),
+    ...(payload.enableEmailNotif !== undefined
+      ? { enableEmailNotif: payload.enableEmailNotif }
+      : {}),
+    ...(payload.emailSenderName !== undefined
+      ? { emailSenderName: payload.emailSenderName.trim() || DEFAULT_CONFIG.emailSenderName }
+      : {}),
+    ...(payload.emailFooterNote !== undefined
+      ? { emailFooterNote: payload.emailFooterNote.trim() || DEFAULT_EMAIL_FOOTER_NOTE }
+      : {}),
+    emailTemplateDaftar: nextEmailDaftar,
+    emailTemplateReminder: nextEmailReminder,
+    emailTemplates: [nextEmailDaftar, nextEmailReminder],
+    ...(payload.reportTemplates
+      ? {
+          reportTemplates: normalizeReportTemplates({
+            ...state.config.reportTemplates,
+            ...payload.reportTemplates,
+          }),
+        }
+      : {}),
+    ...(payload.reportTargets
+      ? { reportTargets: normalizeReportTargets(payload.reportTargets) }
+      : {}),
+    ...(payload.autoReportConfig
+      ? {
+          autoReportConfig: normalizeAutoReportConfig({
+            ...state.config.autoReportConfig,
+            ...payload.autoReportConfig,
+          }),
+        }
+      : {}),
+  };
+
+  state.config = updatedConfig;
+  saveLocalState(state);
+  saveCachedPublicConfig({ config: { ...updatedConfig, waApiKey: '' }, panitia: state.panitia });
+
+  return {
+    status: 'success',
+    message: 'Teks tampilan, favicon, dan format notifikasi berhasil disimpan (Mode Lokal).',
+    data: { config: updatedConfig },
+  };
+}
+
+export async function syncAutoReportTrigger(
+  gasUrl: string,
+  enableAutoReport: boolean,
+  adminToken?: string
+): Promise<ApiResult<{ config: LembagaConfig }>> {
+  const url = gasUrl.trim();
+  if (url) {
+    try {
+      const res = await callGasPost<{ config: LembagaConfig }>(url, {
+        action: 'syncAutoReportTrigger',
+        adminToken: adminToken || '',
+        enableAutoReport,
+      });
+      if (res.data?.config) {
+        const norm = normalizeLoadedState({ config: res.data.config });
+        return {
+          ...res,
+          data: { config: norm.config },
+        };
+      }
+      return res;
+    } catch (err) {
+      return {
+        status: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyinkronkan trigger notifikasi otomatis harian.',
+      };
+    }
+  }
+
+  const state = getLocalState();
+  const nextAuto = normalizeAutoReportConfig({
+    ...state.config.autoReportConfig,
+    ...(enableAutoReport ? { enabled: true } : {}),
+  });
+  state.config = {
+    ...state.config,
+    autoReportConfig: nextAuto,
+    autoReportHealth: {
+      triggerInstalled: false,
+      recurringTriggerActive: false,
+      dedicatedReportTriggerActive: false,
+      triggerCount: 0,
+      hasWaApiKey: Boolean(state.config.waApiKey),
+      hasDestination: Boolean(nextAuto.targetDestination || state.config.adminWaGroupId),
+      effectiveDestinationLabel: nextAuto.targetLabel || 'Grup WA Admin Utama',
+      serverTimeWib: formatNowLocal() + ' (Lokal)',
+      todayIso: getTodayIsoDate(),
+      alreadySentToday: false,
+      triggerError: 'Mode Lokal: hubungkan Google Apps Script agar trigger otomatis berjalan di server.',
+    },
+  };
+  saveLocalState(state);
+  return {
+    status: 'success',
+    message: 'Pengaturan jadwal lokal diperbarui. Hubungkan Google Apps Script agar trigger berjalan otomatis.',
+    data: { config: state.config },
   };
 }
 

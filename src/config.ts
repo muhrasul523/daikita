@@ -20,6 +20,17 @@ export const APP_PUBLIC_URL = 'https://dakwahpelosok.web.id/';
 export const APP_BAYAR_URL = 'https://dakwahpelosok.web.id/#/bayar';
 export const APP_ADMIN_URL = 'https://dakwahpelosok.web.id/#/admin';
 export const DEFAULT_LOGO_URL = 'https://lh3.googleusercontent.com/d/1OOSQydygv0K9SNcQUXQTqQyduW57mv4Y';
+export const DEFAULT_BROWSER_TITLE_FORMAT = '{program} - {halaman}';
+export const DEFAULT_PUBLIC_DAFTAR_TITLE = 'Pendaftaran Donatur Tetap {program}';
+export const DEFAULT_PUBLIC_DAFTAR_SUBTITLE =
+  '{tagline} Masukkan nomor WhatsApp aktif Anda terlebih dahulu untuk memulai pendaftaran atau mengecek data kepesertaan Anda.';
+export const DEFAULT_PUBLIC_BAYAR_TITLE = 'Konfirmasi Penyaluran Donasi';
+export const DEFAULT_PUBLIC_BAYAR_SUBTITLE =
+  'Masukkan nomor WhatsApp terdaftar untuk mengunggah bukti transfer, melihat status verifikasi, dan memantau rekap donasi per bulan.';
+export const DEFAULT_ADMIN_LOGIN_TITLE = 'Masuk Admin';
+export const DEFAULT_ADMIN_LOGIN_SUBTITLE =
+  'Masukkan nomor HP / WhatsApp yang telah didaftarkan sebagai pengelola {lembaga}.';
+export const DEFAULT_EMAIL_FOOTER_NOTE = 'Email ini dikirim otomatis oleh sistem {lembaga}.';
 
 /** Bulan awal pencatatan pembayaran donasi */
 export const PROGRAM_START_YM = '2026-11';
@@ -37,249 +48,169 @@ export const STORAGE_KEYS = {
 } as const;
 
 /**
- * Template WA Pesan 1: Notifikasi Awal Pendaftaran Donatur Baru (rotasi anti-spam)
+ * Template WA Pesan 1: Notifikasi Awal Pendaftaran Donatur Baru (ringkas & padat, rotasi anti-spam)
  */
 export const DEFAULT_WA_TEMPLATES: string[] = [
-  `Assalamu'alaikum Warahmatullahi Wabarakatuh.
+  `Assalamu'alaikum {sapaan} *{nama}* 🌟
+Alhamdulillah, terdaftar sbg Donatur Tetap *{program}* ({lembaga}).
 
-Ahlan wa sahlan {sapaan} *{nama}*,
-Terima kasih telah bergabung sebagai Donatur Tetap *Dakwah Pelosok* di *{lembaga}*.
-
-*Rincian Data Donatur:*
-• ID Donatur: *{id_donatur}*
-• Nama Lengkap: {nama}
-• Jenis Kelamin: {jenis_kelamin}
-• Domisili: {domisili}
-• Komitmen Bulanan: *{nominal}*
-• Jadwal Pengingat: Setiap tanggal {tgl_pengingat}
-
-Penyaluran donasi dapat melalui rekening resmi:
+ID: *{id_donatur}* · Komitmen: *{nominal}/bln* (Tgl {tgl_pengingat})
+Rekening:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor ini.
+Konfirmasi: {link_konfirmasi}
 {link_grup_section}
-_Syukran wa jazakumullahu khairan._
-_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._
-_Aamiin._`,
+_Jazakumullahu khairan, semoga berkah & jadi amal jariyah._`,
 
-  `Bismillah, Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*.
+  `Bismillah, Assalamu'alaikum {sapaan} *{nama}*.
+Pendaftaran Donatur Tetap *{program}* di *{lembaga}* telah tercatat.
 
-Alhamdulillah, pendaftaran Donatur Tetap *Dakwah Pelosok* di *{lembaga}* telah resmi tercatat.
-
-*Rincian Data Donatur:*
-- ID Donatur: *{id_donatur}*
-- Nama: {nama}
-- Jenis Kelamin: {jenis_kelamin}
-- Wilayah: {domisili}
-- Komitmen Bulanan: *{nominal} / bulan*
-- Pengingat Rutin: Tanggal {tgl_pengingat} setiap bulan
-
-Salurkan donasi melalui rekening resmi berikut:
+ID: *{id_donatur}* · Komitmen: *{nominal}/bln* (Tgl {tgl_pengingat})
+Rekening resmi:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor ini.
+Konfirmasi bukti: {link_konfirmasi} atau balas pesan ini.
 {link_grup_section}
-_Syukran wa jazakumullahu khairan._
-_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._
-_Aamiin._`,
+_Syukran wa jazakumullahu khairan._`,
 
-  `Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*
+  `Assalamu'alaikum {sapaan} *{nama}*, terima kasih bergabung bersama *{lembaga}* (*{program}*).
 
-Terima kasih atas kepercayaan {sapaan} mendukung program *Dakwah Pelosok* bersama *{lembaga}*.
-
-*Detail Kepesertaan Donatur:*
-• ID Donatur: *{id_donatur}*
-• Nama Lengkap: {nama}
-• Jenis Kelamin: {jenis_kelamin}
-• Domisili: {domisili}
-• Nominal Komitmen: *{nominal}*
-• Tanggal Pengingat: Setiap tanggal {tgl_pengingat}
-
-Rekening Resmi:
+ID: *{id_donatur}* · Komitmen: *{nominal}/bln* (Pengingat tgl {tgl_pengingat})
+Rekening:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor ini.
+Konfirmasi transfer: {link_konfirmasi}
 {link_grup_section}
-_Syukran wa jazakumullahu khairan._
-_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._
-_Aamiin._`,
+_Barakallahu fiikum, semoga menjadi pahala jariyah._`,
 ];
 
 /**
- * Template WA Pesan 2: Arahan Save Nomor + Tautan Grup WA (dikirim otomatis dengan jeda 1 menit setelah daftar)
+ * Template WA Pesan 2: Arahan Save Nomor + Tautan Grup WA (ringkas, jeda 1 menit setelah daftar)
  */
 export const DEFAULT_WA_FOLLOWUP_TEMPLATES: string[] = [
-  `Assalamu'alaikum {sapaan} *{nama}*,
-
-Mohon berkenan untuk *menyimpan (save) nomor WhatsApp ini* di kontak {sapaan} dengan nama *{lembaga}*.
-
-Dengan menyimpan nomor ini:
-• Tautan konfirmasi & tautan grup di pesan ini dapat langsung diklik
-• Notifikasi pengingat rutin & informasi program *Dakwah Pelosok* dapat diterima dengan lancar
-• {sapaan} dapat langsung japri admin di nomor ini kapan saja
+  `Assalamu'alaikum {sapaan} *{nama}*, mohon *simpan (save) nomor WA ini* dgn nama *{lembaga}* agar tautan konfirmasi & info *{program}* langsung bisa diklik.
 {link_grup_section}
-_Syukran wa jazakumullahu khairan._`,
+_Syukran, balas pesan ini kapan saja bila perlu bantuan._`,
 
-  `Bismillah, izin mengingatkan kembali {sapaan} *{nama}* 😊
-
-Agar tautan web konfirmasi & tautan grup dapat diklik dan {sapaan} selalu menerima notifikasi pengingat rutin serta info program *Dakwah Pelosok*, silakan *simpan nomor ini* di buku kontak HP {sapaan} (contoh: *DAIKITA — Dakwah Pelosok*).
+  `Izin mengingatkan {sapaan} *{nama}* 😊 Silakan *save nomor resmi {lembaga}* ini agar pengingat bulanan & tautan web konfirmasi dapat diklik langsung.
 {link_grup_section}
-Jika ada pertanyaan atau konfirmasi transfer, silakan balas langsung pesan ini ya {sapaan}.
 _Jazakumullahu khairan._`,
 
-  `Halo {sapaan} *{nama}*, satu langkah kecil agar komunikasi kita semakin lancar:
-
-Silakan *save nomor resmi {lembaga}* ini di kontak HP {sapaan}. Dengan begitu, gambar QRIS, pengingat bulanan, serta update program *Dakwah Pelosok* akan tampil utuh dan tautannya langsung bisa dibuka.
+  `Halo {sapaan} *{nama}*, silakan *simpan nomor {lembaga}* di kontak HP agar gambar QRIS, pengingat *{program}*, & tautan grup tampil utuh.
 {link_grup_section}
-_Barakallahu fiikum, terima kasih banyak {sapaan}._`,
+_Barakallahu fiikum._`,
 ];
 
 /**
- * Template WA Pengingat / Reminder Bulanan (ringkas tanpa rincian data daftar, siap disertai gambar QRIS)
+ * Template WA Pengingat / Reminder Bulanan (ringkas & langsung ke inti, siap disertai gambar QRIS)
  */
 export const DEFAULT_WA_REMINDER_TEMPLATES: string[] = [
-  `Assalamu'alaikum Warahmatullahi Wabarakatuh, {sapaan} *{nama}*.
+  `Assalamu'alaikum {sapaan} *{nama}* 🌿
+Pengingat donasi tetap *{program}* periode *{bulan}* sebesar *{nominal}* ({lembaga}).
 
-Semoga {sapaan} sekeluarga senantiasa dalam kesehatan dan lindungan Allah.
-
-Izin menyampaikan pengingat rutin donasi *Dakwah Pelosok* untuk periode *{bulan}* sebesar *{nominal}* melalui *{lembaga}*.
-
-Penyaluran dapat melalui rekening resmi:
+Rekening:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor ini.
-
-_Syukran wa jazakumullahu khairan._
-_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._
-_Aamiin._`,
+Konfirmasi: {link_konfirmasi} atau balas pesan ini.
+_Jazakumullahu khairan, semoga Allah lapangkan rezeki {sapaan}._`,
 
   `Bismillah, Assalamu'alaikum {sapaan} *{nama}*.
+Izin mengingatkan komitmen donasi *{program}* bulan *{bulan}* (*{nominal}*).
 
-Mengingatkan dengan penuh hormat untuk jadwal donasi tetap *Dakwah Pelosok* periode *{bulan}* (Komitmen: *{nominal}*).
-
-Salurkan melalui rekening resmi berikut:
+Salurkan via:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor ini.
+Konfirmasi transfer: {link_konfirmasi}
+_Syukran wa jazakumullahu khairan._`,
 
-_Syukran wa jazakumullahu khairan._
-_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._
-_Aamiin._`,
+  `Assalamu'alaikum {sapaan} *{nama}*, waktu kebaikan bulan *{bulan}* telah tiba.
+Komitmen donasi *{program}*: *{nominal}* ({lembaga}).
 
-  `Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*.
-
-Waktu kebaikan bulan *{bulan}* telah tiba. Izin mengingatkan komitmen donasi *Dakwah Pelosok* sebesar *{nominal}* bersama *{lembaga}*.
-
-Rekening resmi penyaluran:
+Rekening:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor ini.
-
-_Syukran wa jazakumullahu khairan._
-_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._
-_Aamiin._`,
+Konfirmasi: {link_konfirmasi} / japri nomor ini.
+_Barakallahu fiikum._`,
 ];
 
 /**
- * Template WA Khusus Ajakan Donatur Baru (dapat ditambah-tambah & dirotasi agar pesan berbeda tiap penerima)
+ * Template WA Khusus Ajakan Donatur Baru (ringkas, dapat ditambah-tambah & dirotasi)
  */
 export const DEFAULT_WA_INVITE_TEMPLATES: string[] = [
-  `Assalamu'alaikum Warahmatullahi Wabarakatuh, {sapaan} *{nama}*.
+  `Assalamu'alaikum {sapaan} *{nama}* 🌿
+Izin mengajak {sapaan} ikut amal jariyah *Donatur Tetap {program}* bersama *{lembaga}* (komitmen fleksibel mulai {nominal}/bln).
 
-Izin menyapa dan mengajak {sapaan} mengambil bagian dalam amal jariyah melalui program *Dakwah Pelosok* bersama *{lembaga}*.
-
-Insya Allah sedekah rutin setiap bulan akan disalurkan untuk mendukung para dai yang berjuang membina umat hingga pelosok negeri. Nilai komitmennya sangat fleksibel, mulai dari *{nominal}/bulan* atau sesuai keikhlasan {sapaan}.
-
-Daftar mudah dalam 1 menit melalui link berikut:
+Daftar 1 menit:
 {link_daftar}
 
-Atau dapat langsung menyalurkan melalui rekening resmi:
-{rekening}
-{qris_note}
-
-_Semoga setiap huruf ilmu dan kebaikan yang tersebar dari dakwah pelosok menjadi pemberat timbangan amal {sapaan} sekeluarga._
-_Syukran wa jazakumullahu khairan._`,
+_Jazakumullahu khairan atas perhatian & doanya._`,
 
   `Bismillah, Assalamu'alaikum {sapaan} *{nama}*.
+Mari kuatkan perjuangan para da'i di pedalaman lewat program *{program}* (*{lembaga}*).
 
-Amalan yang paling dicintai Allah adalah amalan yang kontinu (istiqomah) meskipun kecil. Mari titipkan sebagian rezeki terbaik bersama *{lembaga}* sebagai *Donatur Tetap Dakwah Pelosok*.
-
-Cukup daftarkan komitmen bulanan (bisa disesuaikan kemampuan, acuan *{nominal}/bulan*) lewat tautan resmi:
-{link_daftar}
-
-Salurkan donasi melalui rekening resmi:
+Daftar Donatur Tetap: {link_daftar}
+Rekening langsung:
 {rekening}
 {qris_note}
 
-_Semoga Allah melapangkan rezeki, menjaga kesehatan keluarga, dan mengalirkan pahala jariyah tanpa henti. Aamiin._`,
+_Semoga menjadi pahala jariyah yg terus mengalir. Aamiin._`,
 
-  `Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}* 😊
+  `Assalamu'alaikum {sapaan} *{nama}* 😊
+Kami dari *{lembaga}* mengundang {sapaan} bergabung sbg *Donatur Tetap {program}* (pengingat rutin & laporan transparan).
 
-Kami dari *{lembaga}* ingin mengundang {sapaan} bergabung menjadi bagian dari keluarga besar *Donatur Tetap Dakwah Pelosok*.
-
-Kenapa ikut berdonasi tetap?
-• Membantu keberlangsungan dakwah & pembinaan masyarakat di daerah pelosok
-• Pengingat rutin bulanan otomatis sesuai tanggal yang {sapaan} pilih
-• Laporan & mutasi tercatat transparan
-
-Mari mendaftar melalui halaman resmi kami:
-{link_daftar}
-
-Rekening resmi lembaga:
-{rekening}
-{qris_note}
-
-_Jazakumullahu khairan katsiran atas perhatian dan doa terbaiknya._`,
+Klik daftar: {link_daftar}
+_Barakallahu fiikum, balas pesan ini bila ada pertanyaan._`,
 ];
+
+/**
+ * Template WA Notifikasi Grup Admin: Donatur Baru (ringkas & dapat diedit)
+ */
+export const DEFAULT_WA_ADMIN_REGISTER_TEMPLATE = `*[Donatur Baru] {brand}*
+Nama: *{nama}* ({id_donatur})
+WA: {no_wa} · {domisili}
+Komitmen: *{nominal}/bln* (Tgl {tgl_pengingat}) · Grup: {minat_grup}
+Panel: {link_admin}`;
+
+/**
+ * Template WA Notifikasi Grup Admin: Konfirmasi Pembayaran Masuk (ringkas & dapat diedit)
+ */
+export const DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE = `*[Konfirmasi Donasi] {brand}*
+{jenis_donatur}: *{nama}* ({id_donatur})
+Nominal: *{nominal}* · Periode: {bulan}
+Tgl Transfer: {tanggal_transfer} · {bank_tujuan}
+Bukti: {link_bukti}
+Verifikasi: {link_admin}`;
 
 /**
  * 1 Template Email Khusus Pendaftaran Awal
  */
 export const DEFAULT_EMAIL_TEMPLATE_DAFTAR: EmailTemplateItem = {
-  subject: 'Selamat Bergabung di {lembaga} — Donatur Tetap Dakwah Pelosok ({id_donatur})',
+  subject: 'Selamat Bergabung di {lembaga} — Donatur Tetap {program} ({id_donatur})',
   body: `Assalamu'alaikum Warahmatullahi Wabarakatuh,
 
 Yth. {sapaan} {nama},
 
-Terima kasih telah bergabung sebagai Donatur Tetap Program Dakwah Pelosok bersama {lembaga}.
+Terima kasih telah bergabung sebagai Donatur Tetap Program {program} bersama {lembaga}.
 
 Rincian Data Donatur:
 • ID Donatur: {id_donatur}
 • Nama Lengkap: {nama}
-• Jenis Kelamin: {jenis_kelamin}
 • Domisili: {domisili}
-• Nominal Komitmen: {nominal} / bulan
-• Jadwal Pengingat Rutin: Setiap tanggal {tgl_pengingat}
+• Komitmen Bulanan: {nominal} / bulan (Pengingat tgl {tgl_pengingat})
 
-Penyaluran donasi dapat melalui rekening resmi berikut:
+Rekening resmi penyaluran:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor WhatsApp resmi kami.
+Konfirmasi bukti transfer: {link_konfirmasi}
 {link_grup_section}
-Syukran wa jazakumullahu khairan.
-Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir.
-Aamiin.
+Jazakumullahu khairan, semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah.
 
 Wassalamu'alaikum Warahmatullahi Wabarakatuh,
 {lembaga}`,
@@ -289,25 +220,20 @@ Wassalamu'alaikum Warahmatullahi Wabarakatuh,
  * 1 Template Email Khusus Pengingat / Reminder Bulanan
  */
 export const DEFAULT_EMAIL_TEMPLATE_REMINDER: EmailTemplateItem = {
-  subject: 'Pengingat Donasi Tetap Dakwah Pelosok ({bulan}) — {lembaga}',
+  subject: 'Pengingat Donasi Tetap {program} ({bulan}) — {lembaga}',
   body: `Assalamu'alaikum Warahmatullahi Wabarakatuh,
 
 Yth. {sapaan} {nama},
 
-Semoga {sapaan} beserta keluarga senantiasa dalam lindungan dan keberkahan Allah.
-Dengan hormat kami menyampaikan pengingat donasi tetap Dakwah Pelosok periode {bulan} sebesar {nominal}.
+Izin menyampaikan pengingat rutin donasi tetap {program} periode {bulan} sebesar {nominal} bersama {lembaga}.
 
-Penyaluran donasi dapat melalui rekening resmi berikut:
+Rekening resmi penyaluran:
 {rekening}
 {qris_note}
 
-Konfirmasi bukti transfer dapat dikirim melalui web:
-{link_konfirmasi}
-atau melalui japri admin via nomor WhatsApp resmi kami.
+Konfirmasi bukti transfer: {link_konfirmasi}
 
-Syukran wa jazakumullahu khairan.
-Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir.
-Aamiin.
+Jazakumullahu khairan, semoga Allah lapangkan rezeki dan berkahi keluarga {sapaan}.
 
 Wassalamu'alaikum Warahmatullahi Wabarakatuh,
 {lembaga}`,
@@ -319,21 +245,14 @@ export const DEFAULT_EMAIL_TEMPLATES: EmailTemplateItem[] = [
 ];
 
 /**
- * Template Konfirmasi Manual Penyaluran Donasi via WhatsApp ke Admin / Call Center
+ * Template Konfirmasi Manual Penyaluran Donasi via WhatsApp ke Admin / Call Center (ringkas)
  */
-export const DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE = `Assalamu'alaikum Admin {lembaga}.
-
-Saya ingin melakukan konfirmasi manual penyaluran donasi *Dakwah Pelosok*:
-• Nama Donatur: *{nama}*
-• ID Donatur: {id_donatur}
-• No. WhatsApp: {no_wa}
-• Periode Donasi: *{bulan}*
-• Tanggal Transfer: {tanggal_transfer}
-• Nominal Transfer: *{nominal}*
-• Keterangan: {keterangan}
-• Bukti Transfer: {link_bukti}
-
-Mohon dibantu verifikasinya ya Admin. Jazakumullahu khairan.`;
+export const DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE = `Assalamu'alaikum Admin {lembaga}, konfirmasi donasi *{program}*:
+Nama: *{nama}* ({id_donatur})
+Periode: *{bulan}* · Tgl: {tanggal_transfer}
+Nominal: *{nominal}*
+Bukti: {link_bukti}
+Mohon diverifikasi. Jazakumullahu khairan.`;
 
 export const DEFAULT_REPORT_TEMPLATES: ReportTemplatesMap = {
   ringkasan_utama: `*{judul}*
@@ -416,8 +335,18 @@ export const DEFAULT_AUTO_REPORT_CONFIG: AutoReportScheduleConfig = {
 
 export const DEFAULT_CONFIG: LembagaConfig = {
   namaLembaga: 'DAIKITA — Dakwah Pelosok',
+  appBrandName: APP_BRAND_NAME,
+  appProgramFocus: APP_PROGRAM_FOCUS,
   tagline: APP_TAGLINE,
   logoUrl: DEFAULT_LOGO_URL,
+  faviconUrl: '',
+  browserTitleFormat: DEFAULT_BROWSER_TITLE_FORMAT,
+  publicDaftarTitle: DEFAULT_PUBLIC_DAFTAR_TITLE,
+  publicDaftarSubtitle: DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+  publicBayarTitle: DEFAULT_PUBLIC_BAYAR_TITLE,
+  publicBayarSubtitle: DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+  adminLoginTitle: DEFAULT_ADMIN_LOGIN_TITLE,
+  adminLoginSubtitle: DEFAULT_ADMIN_LOGIN_SUBTITLE,
   qrisUrl: '',
   qrisMerchantName: 'DAIKITA — Dakwah Pelosok',
   showQris: true,
@@ -441,6 +370,8 @@ export const DEFAULT_CONFIG: LembagaConfig = {
   waFollowupDelaySec: 60,
   waReminderTemplates: DEFAULT_WA_REMINDER_TEMPLATES,
   waInviteTemplates: DEFAULT_WA_INVITE_TEMPLATES,
+  waAdminRegisterTemplate: DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
+  waAdminPaymentTemplate: DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
   showWaGroupPublic: true,
   waGroupName: 'Donatur Tetap DAIKITA — Dakwah Pelosok',
   waGroupLink: '',
@@ -455,6 +386,7 @@ export const DEFAULT_CONFIG: LembagaConfig = {
   enableEmailNotif: true,
   emailSenderAlias: 'lajnahdai.dpp@gmail.com',
   emailSenderName: 'DAIKITA — Dakwah Pelosok',
+  emailFooterNote: DEFAULT_EMAIL_FOOTER_NOTE,
   emailTemplateDaftar: DEFAULT_EMAIL_TEMPLATE_DAFTAR,
   emailTemplateReminder: DEFAULT_EMAIL_TEMPLATE_REMINDER,
   emailTemplates: DEFAULT_EMAIL_TEMPLATES,

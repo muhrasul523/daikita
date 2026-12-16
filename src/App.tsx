@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  Type,
   UserCog,
   Users,
   Wallet,
@@ -32,6 +33,7 @@ import {
 import {
   APP_BRAND_NAME,
   APP_PROGRAM_FOCUS,
+  DEFAULT_BROWSER_TITLE_FORMAT,
   DEFAULT_CONFIG,
   DEFAULT_SCREEN_WIDTH_PCT,
   STORAGE_KEYS,
@@ -50,6 +52,7 @@ import {
   QueueControlOperation,
   RegisterDonaturPayload,
   SaveAdminAksesPayload,
+  SaveAppTextsAndNotifPayload,
   SavePengaturanPayload,
   SaveReportSettingsPayload,
   ScheduleBroadcastItemPayload,
@@ -84,6 +87,7 @@ import {
   registerDonatur,
   runAutoReportNow,
   saveAdminAkses,
+  saveAppTextsAndNotif,
   saveGasUrl,
   saveInviteTemplates,
   savePengaturan,
@@ -93,6 +97,7 @@ import {
   sendBroadcastSingle,
   sendTestNotification,
   submitPembayaran,
+  syncAutoReportTrigger,
   syncGroupMembers,
   updateDonaturMandiri,
   updateStatusDonatur,
@@ -100,7 +105,12 @@ import {
   uploadBroadcastFlyer,
   verifikasiTransaksi,
 } from './services/api';
-import { getDriveThumbnailFallback, normalizeDriveImageUrl, normalizeWA } from './utils/formatters';
+import {
+  getDriveThumbnailFallback,
+  normalizeDriveImageUrl,
+  normalizeWA,
+  renderAppTextTemplate,
+} from './utils/formatters';
 import { AdminLogin } from './components/AdminLogin';
 import { ConnectionModal } from './components/ConnectionModal';
 import { PublicPortal } from './components/PublicPortal';
@@ -112,6 +122,7 @@ import { TabGrupWa } from './components/TabGrupWa';
 import { TabKonfirmasi } from './components/TabKonfirmasi';
 import { TabMutasi } from './components/TabMutasi';
 import { TabRiwayatNotifikasi } from './components/TabRiwayatNotifikasi';
+import { TabTeksNotifikasi } from './components/TabTeksNotifikasi';
 import { TabVerifikasi } from './components/TabVerifikasi';
 
 type RouteState =
@@ -198,6 +209,7 @@ const ADMIN_NAV_TABS: {
   { key: 'grup_wa', label: 'Grup WA', icon: MessageSquare },
   { key: 'broadcast', label: 'Broadcast', icon: Megaphone },
   { key: 'riwayat_notifikasi', label: 'Riwayat Notifikasi', icon: BellRing },
+  { key: 'teks_notifikasi', label: 'Teks & Notifikasi', icon: Type },
   { key: 'akses_admin', label: 'Akses Admin', icon: UserCog, superAdminOnly: true },
 ];
 
@@ -271,31 +283,6 @@ export default function App() {
     }
   }, [isSuperAdmin, activeTab, isModalOpen]);
 
-  // Sinkronkan judul tab browser secara ringkas per halaman & menu aktif
-  useEffect(() => {
-    if (route.mode === 'public') {
-      document.title =
-        route.page === 'bayar' ? 'Dakwah Pelosok - Konfirmasi' : 'Dakwah Pelosok - Daftar';
-      return;
-    }
-    if (!adminSession) {
-      document.title = 'Dakwah Pelosok - Admin';
-      return;
-    }
-    const adminTitleMap: Record<AdminTabKey, string> = {
-      dashboard: 'Dakwah Pelosok - Dashboard',
-      donatur: 'Dakwah Pelosok - Donatur',
-      konfirmasi: 'Dakwah Pelosok - Konfirmasi',
-      verifikasi: 'Dakwah Pelosok - Verifikasi',
-      mutasi: 'Dakwah Pelosok - Mutasi',
-      grup_wa: 'Dakwah Pelosok - Grup WA',
-      broadcast: 'Dakwah Pelosok - Broadcast',
-      riwayat_notifikasi: 'Dakwah Pelosok - Riwayat Notifikasi',
-      akses_admin: 'Dakwah Pelosok - Akses Admin',
-    };
-    document.title = adminTitleMap[activeTab] || 'Dakwah Pelosok - Admin';
-  }, [route, adminSession, activeTab]);
-
   // Tutup drawer sidebar mobile saat menekan tombol Escape
   useEffect(() => {
     if (!isMobileSidebarOpen) return;
@@ -326,23 +313,51 @@ export default function App() {
     return normalizeDriveImageUrl(data.config.logoUrl);
   }, [data.config.logoUrl, logoFallbackTried]);
 
+  const resolvedFaviconSrc = useMemo(() => {
+    const customFav = (data.config.faviconUrl || '').trim();
+    if (customFav) {
+      return normalizeDriveImageUrl(customFav);
+    }
+    if (resolvedLogoSrc && !logoImgFailed) return resolvedLogoSrc;
+    return './favicon.png';
+  }, [data.config.faviconUrl, resolvedLogoSrc, logoImgFailed]);
+
   useEffect(() => {
     setLogoImgFailed(false);
     setLogoFallbackTried(false);
   }, [data.config.logoUrl]);
 
-  // Sinkronkan title & favicon browser dengan logo lembaga serta halaman aktif
+  // Sinkronkan judul tab browser (menggunakan format yang bisa diedit) & favicon browser
   useEffect(() => {
-    const baseName = data.config.namaLembaga || APP_BRAND_NAME;
-    if (route.mode === 'admin') {
-      document.title = `Panel Admin · ${baseName}`;
-    } else if (route.page === 'bayar') {
-      document.title = `Penyaluran Donasi · ${baseName}`;
-    } else {
-      document.title = `Pendaftaran Donatur Tetap · ${baseName}`;
-    }
+    const adminPageLabels: Record<AdminTabKey, string> = {
+      dashboard: 'Dashboard',
+      donatur: 'Donatur',
+      konfirmasi: 'Konfirmasi',
+      verifikasi: 'Verifikasi',
+      mutasi: 'Mutasi',
+      grup_wa: 'Grup WA',
+      broadcast: 'Broadcast',
+      riwayat_notifikasi: 'Riwayat Notifikasi',
+      teks_notifikasi: 'Teks & Notifikasi',
+      akses_admin: 'Akses Admin',
+    };
 
-    const targetHref = resolvedLogoSrc && !logoImgFailed ? resolvedLogoSrc : './favicon.png';
+    const pageName =
+      route.mode === 'public'
+        ? route.page === 'bayar'
+          ? 'Konfirmasi'
+          : 'Daftar'
+        : !adminSession
+        ? 'Admin'
+        : adminPageLabels[activeTab] || 'Admin';
+
+    const titleFormat = data.config.browserTitleFormat || DEFAULT_BROWSER_TITLE_FORMAT;
+    const renderedTitle = renderAppTextTemplate(titleFormat, data.config, {
+      '{halaman}': pageName,
+    });
+    document.title = renderedTitle || `${data.config.appProgramFocus || APP_PROGRAM_FOCUS} - ${pageName}`;
+
+    const targetHref = resolvedFaviconSrc || './favicon.png';
 
     document
       .querySelectorAll<HTMLLinkElement>("link[rel='icon'][type='image/svg+xml']")
@@ -355,14 +370,14 @@ export default function App() {
         el.rel = relName;
         document.head.appendChild(el);
       }
-      if (resolvedLogoSrc && !logoImgFailed) {
+      if (targetHref !== './favicon.png') {
         el.removeAttribute('type');
       } else {
         el.type = 'image/png';
       }
       el.href = targetHref;
     });
-  }, [data.config.namaLembaga, resolvedLogoSrc, logoImgFailed, route]);
+  }, [data.config, route, adminSession, activeTab, resolvedFaviconSrc]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -670,6 +685,46 @@ export default function App() {
       return true;
     }
     notify('error', 'Gagal menyimpan pengaturan', res.message);
+    return false;
+  };
+
+  const handleSaveAppTextsAndNotif = async (
+    payload: SaveAppTextsAndNotifPayload
+  ): Promise<boolean> => {
+    const res = await saveAppTextsAndNotif(gasUrl, payload, adminToken);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return false;
+    }
+    if (res.status === 'success' && res.data?.config) {
+      setData((prev) => ({
+        ...prev,
+        config: res.data!.config,
+      }));
+      notify('success', 'Teks & Notifikasi tersimpan', res.message);
+      return true;
+    }
+    notify('error', 'Gagal menyimpan teks & notifikasi', res.message);
+    return false;
+  };
+
+  const handleSyncAutoReportTrigger = async (enableAutoReport: boolean): Promise<boolean> => {
+    const res = await syncAutoReportTrigger(gasUrl, enableAutoReport, adminToken);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return false;
+    }
+    if (res.data?.config) {
+      setData((prev) => ({
+        ...prev,
+        config: res.data!.config,
+      }));
+    }
+    if (res.status === 'success') {
+      notify('success', 'Trigger Otomatis Aktif', res.message);
+      return true;
+    }
+    notify('error', 'Trigger Otomatis Perlu Izin', res.message);
     return false;
   };
 
@@ -1042,6 +1097,7 @@ export default function App() {
           config: {
             ...prev.config,
             autoReportConfig: res.data!.config!.autoReportConfig,
+            autoReportHealth: res.data!.config!.autoReportHealth || prev.config.autoReportHealth,
           },
         }));
       }
@@ -1401,7 +1457,7 @@ export default function App() {
       {!collapsed && (
         <div className="min-w-0">
           <span className="block text-sm font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
-            {APP_BRAND_NAME}
+            {data.config.appBrandName || data.config.namaLembaga || APP_BRAND_NAME}
           </span>
           <span className="block text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 leading-tight truncate">
             {adminSession.admin.role} · {adminSession.admin.nama}
@@ -1587,7 +1643,8 @@ export default function App() {
                     {activeNavItem?.label || 'Dashboard'}
                   </span>
                   <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
-                    {APP_BRAND_NAME} · {adminSession.admin.role}
+                    {data.config.appBrandName || data.config.namaLembaga || APP_BRAND_NAME} ·{' '}
+                    {adminSession.admin.role}
                   </span>
                 </div>
               </div>
@@ -1690,16 +1747,16 @@ export default function App() {
                             }
                           >
                             {connectionStatus === 'connected'
-                              ? `Sinkronisasi Aktif · Program ${APP_PROGRAM_FOCUS}`
+                              ? `Sinkronisasi Aktif · Program ${data.config.appProgramFocus || APP_PROGRAM_FOCUS}`
                               : connectionStatus === 'error'
                               ? 'Koneksi Layanan Gagal'
-                              : `Mode Lokal (Offline) · Program ${APP_PROGRAM_FOCUS}`}
+                              : `Mode Lokal (Offline) · Program ${data.config.appProgramFocus || APP_PROGRAM_FOCUS}`}
                           </span>
                           {connectionError ? ` · ${connectionError}` : ''}
                         </>
                       ) : (
                         <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                          Program {APP_PROGRAM_FOCUS}
+                          Program {data.config.appProgramFocus || APP_PROGRAM_FOCUS}
                         </span>
                       )}
                     </p>
@@ -1944,6 +2001,20 @@ export default function App() {
               onProcessQueue={handleProcessQueue}
               onControlQueueItems={handleControlQueueItems}
               onGoToBroadcast={() => handleSelectAdminMenu('broadcast')}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'teks_notifikasi' && (
+            <TabTeksNotifikasi
+              config={data.config}
+              isLoading={isLoadingAdmin}
+              connectionStatus={connectionStatus}
+              onSaveAppTextsAndNotif={handleSaveAppTextsAndNotif}
+              onSyncAutoReportTrigger={handleSyncAutoReportTrigger}
+              onRunAutoReportNow={handleRunAutoReportNow}
+              onUploadFlyer={handleUploadBroadcastFlyer}
+              onRefresh={() => loadAdminWorkspaceData(gasUrl, adminToken, true)}
               onNotify={notify}
             />
           )}

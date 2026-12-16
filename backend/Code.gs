@@ -23,13 +23,23 @@ const DRIVE_FOLDER_ID = '1KqfNK8yLOpb-7Ew6KXkfJoNU6XKmzK73';
 
 const NAMA_LEMBAGA = 'DAIKITA — Dakwah Pelosok';
 const TAGLINE_LEMBAGA = 'Dukungan Amal Infak, Kuatkan Ikhtiar, Teguhkan Amanah.';
+const DEFAULT_APP_BRAND_NAME = 'DAIKITA — Dakwah Pelosok';
+const DEFAULT_APP_PROGRAM_FOCUS = 'Dakwah Pelosok';
+const DEFAULT_BROWSER_TITLE_FORMAT = '{program} - {halaman}';
+const DEFAULT_PUBLIC_DAFTAR_TITLE = 'Pendaftaran Donatur Tetap {program}';
+const DEFAULT_PUBLIC_DAFTAR_SUBTITLE = '{tagline} Masukkan nomor WhatsApp aktif Anda terlebih dahulu untuk memulai pendaftaran atau mengecek data kepesertaan Anda.';
+const DEFAULT_PUBLIC_BAYAR_TITLE = 'Konfirmasi Penyaluran Donasi';
+const DEFAULT_PUBLIC_BAYAR_SUBTITLE = 'Masukkan nomor WhatsApp terdaftar untuk mengunggah bukti transfer, melihat status verifikasi, dan memantau rekap donasi per bulan.';
+const DEFAULT_ADMIN_LOGIN_TITLE = 'Masuk Admin';
+const DEFAULT_ADMIN_LOGIN_SUBTITLE = 'Masukkan nomor HP / WhatsApp yang telah didaftarkan sebagai pengelola {lembaga}.';
+const DEFAULT_EMAIL_FOOTER_NOTE = 'Email ini dikirim otomatis oleh sistem {lembaga}.';
 const APP_PUBLIC_URL = 'https://dakwahpelosok.web.id/';
 const APP_BAYAR_URL = 'https://dakwahpelosok.web.id/#/bayar';
 const APP_ADMIN_URL = 'https://dakwahpelosok.web.id/#/admin';
 const DEFAULT_LOGO_URL = 'https://lh3.googleusercontent.com/d/1OOSQydygv0K9SNcQUXQTqQyduW57mv4Y';
 
 const ADMIN_SESSION_TTL_SEC = 21600; // 6 jam
-const PUB_CONFIG_CACHE_KEY = 'DAIKITA_PUB_CFG_V2';
+const PUB_CONFIG_CACHE_KEY = 'DAIKITA_PUB_CFG_V3';
 const PUB_CONFIG_CACHE_TTL_SEC = 300; // 5 menit
 const LOOKUP_CACHE_PREFIX = 'DAIKITA_WA_V2_';
 const LOOKUP_CACHE_TTL_SEC = 180; // 3 menit
@@ -66,46 +76,54 @@ const INFO_REKENING_DEFAULT = [
 ];
 
 const DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE =
-  "Assalamu'alaikum Admin {lembaga}.\n\nSaya ingin melakukan konfirmasi manual penyaluran donasi *Dakwah Pelosok*:\n• Nama Donatur: *{nama}*\n• ID Donatur: {id_donatur}\n• No. WhatsApp: {no_wa}\n• Periode Donasi: *{bulan}*\n• Tanggal Transfer: {tanggal_transfer}\n• Nominal Transfer: *{nominal}*\n• Keterangan: {keterangan}\n• Bukti Transfer: {link_bukti}\n\nMohon dibantu verifikasinya ya Admin. Jazakumullahu khairan.";
+  "Assalamu'alaikum Admin {lembaga}, konfirmasi donasi *{program}*:\nNama: *{nama}* ({id_donatur})\nPeriode: *{bulan}* · Tgl: {tanggal_transfer}\nNominal: *{nominal}*\nBukti: {link_bukti}\nMohon diverifikasi. Jazakumullahu khairan.";
 
-/** Pesan 1: Notifikasi Awal Pendaftaran Donatur Baru (rotasi anti-spam) */
+/** Pesan 1: Notifikasi Awal Pendaftaran Donatur Baru (ringkas & padat, rotasi anti-spam) */
 const DEFAULT_WA_TEMPLATES = [
-  "Assalamu'alaikum Warahmatullahi Wabarakatuh.\n\nAhlan wa sahlan {sapaan} *{nama}*,\nTerima kasih telah bergabung sebagai Donatur Tetap *Dakwah Pelosok* di *{lembaga}*.\n\n*Rincian Data Donatur:*\n• ID Donatur: *{id_donatur}*\n• Nama Lengkap: {nama}\n• Jenis Kelamin: {jenis_kelamin}\n• Domisili: {domisili}\n• Komitmen Bulanan: *{nominal}*\n• Jadwal Pengingat: Setiap tanggal {tgl_pengingat}\n\nPenyaluran donasi dapat melalui rekening resmi:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor ini.\n{link_grup_section}\n_Syukran wa jazakumullahu khairan._\n_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._\n_Aamiin._",
-  "Bismillah, Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*.\n\nAlhamdulillah, pendaftaran Donatur Tetap *Dakwah Pelosok* di *{lembaga}* telah resmi tercatat.\n\n*Rincian Data Donatur:*\n- ID Donatur: *{id_donatur}*\n- Nama: {nama}\n- Jenis Kelamin: {jenis_kelamin}\n- Wilayah: {domisili}\n- Komitmen Bulanan: *{nominal} / bulan*\n- Pengingat Rutin: Tanggal {tgl_pengingat} setiap bulan\n\nSalurkan donasi melalui rekening resmi berikut:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor ini.\n{link_grup_section}\n_Syukran wa jazakumullahu khairan._\n_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._\n_Aamiin._",
-  "Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*\n\nTerima kasih atas kepercayaan {sapaan} mendukung program *Dakwah Pelosok* bersama *{lembaga}*.\n\n*Detail Kepesertaan Donatur:*\n• ID Donatur: *{id_donatur}*\n• Nama Lengkap: {nama}\n• Jenis Kelamin: {jenis_kelamin}\n• Domisili: {domisili}\n• Nominal Komitmen: *{nominal}*\n• Tanggal Pengingat: Setiap tanggal {tgl_pengingat}\n\nRekening Resmi:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor ini.\n{link_grup_section}\n_Syukran wa jazakumullahu khairan._\n_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._\n_Aamiin._"
+  "Assalamu'alaikum {sapaan} *{nama}* 🌟\nAlhamdulillah, terdaftar sbg Donatur Tetap *{program}* ({lembaga}).\n\nID: *{id_donatur}* · Komitmen: *{nominal}/bln* (Tgl {tgl_pengingat})\nRekening:\n{rekening}\n{qris_note}\n\nKonfirmasi: {link_konfirmasi}\n{link_grup_section}\n_Jazakumullahu khairan, semoga berkah & jadi amal jariyah._",
+  "Bismillah, Assalamu'alaikum {sapaan} *{nama}*.\nPendaftaran Donatur Tetap *{program}* di *{lembaga}* telah tercatat.\n\nID: *{id_donatur}* · Komitmen: *{nominal}/bln* (Tgl {tgl_pengingat})\nRekening resmi:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti: {link_konfirmasi} atau balas pesan ini.\n{link_grup_section}\n_Syukran wa jazakumullahu khairan._",
+  "Assalamu'alaikum {sapaan} *{nama}*, terima kasih bergabung bersama *{lembaga}* (*{program}*).\n\nID: *{id_donatur}* · Komitmen: *{nominal}/bln* (Pengingat tgl {tgl_pengingat})\nRekening:\n{rekening}\n{qris_note}\n\nKonfirmasi transfer: {link_konfirmasi}\n{link_grup_section}\n_Barakallahu fiikum, semoga menjadi pahala jariyah._"
 ];
 
-/** Pesan 2: Arahan Save Nomor + Tautan Grup WA (jeda 1 menit setelah daftar) */
+/** Pesan 2: Arahan Save Nomor + Tautan Grup WA (ringkas, jeda 1 menit setelah daftar) */
 const DEFAULT_WA_FOLLOWUP_TEMPLATES = [
-  "Assalamu'alaikum {sapaan} *{nama}*,\n\nMohon berkenan untuk *menyimpan (save) nomor WhatsApp ini* di kontak {sapaan} dengan nama *{lembaga}*.\n\nDengan menyimpan nomor ini:\n• Tautan konfirmasi & tautan grup di pesan ini dapat langsung diklik\n• Notifikasi pengingat rutin & informasi program *Dakwah Pelosok* dapat diterima dengan lancar\n• {sapaan} dapat langsung japri admin di nomor ini kapan saja\n{link_grup_section}\n_Syukran wa jazakumullahu khairan._",
-  "Bismillah, izin mengingatkan kembali {sapaan} *{nama}* 😊\n\nAgar tautan web konfirmasi & tautan grup dapat diklik dan {sapaan} selalu menerima notifikasi pengingat rutin serta info program *Dakwah Pelosok*, silakan *simpan nomor ini* di buku kontak HP {sapaan} (contoh: *DAIKITA - Dakwah Pelosok*).\n{link_grup_section}\nJika ada pertanyaan atau konfirmasi transfer, silakan balas langsung pesan ini ya {sapaan}.\n_Jazakumullahu khairan._",
-  "Halo {sapaan} *{nama}*, satu langkah kecil agar komunikasi kita semakin lancar:\n\nSilakan *save nomor resmi {lembaga}* ini di kontak HP {sapaan}. Dengan begitu, gambar QRIS, pengingat bulanan, serta update program *Dakwah Pelosok* akan tampil utuh dan tautannya langsung bisa dibuka.\n{link_grup_section}\n_Barakallahu fiikum, terima kasih banyak {sapaan}._"
+  "Assalamu'alaikum {sapaan} *{nama}*, mohon *simpan (save) nomor WA ini* dgn nama *{lembaga}* agar tautan konfirmasi & info *{program}* langsung bisa diklik.\n{link_grup_section}\n_Syukran, balas pesan ini kapan saja bila perlu bantuan._",
+  "Izin mengingatkan {sapaan} *{nama}* 😊 Silakan *save nomor resmi {lembaga}* ini agar pengingat bulanan & tautan web konfirmasi dapat diklik langsung.\n{link_grup_section}\n_Jazakumullahu khairan._",
+  "Halo {sapaan} *{nama}*, silakan *simpan nomor {lembaga}* di kontak HP agar gambar QRIS, pengingat *{program}*, & tautan grup tampil utuh.\n{link_grup_section}\n_Barakallahu fiikum._"
 ];
 
-/** Template WA Reminder Bulanan (ringkas tanpa rincian data daftar + otomatis lampirkan QRIS bila ada) */
+/** Template WA Reminder Bulanan (ringkas & langsung ke inti + otomatis lampirkan QRIS bila ada) */
 const DEFAULT_WA_REMINDER_TEMPLATES = [
-  "Assalamu'alaikum Warahmatullahi Wabarakatuh, {sapaan} *{nama}*.\n\nSemoga {sapaan} sekeluarga senantiasa dalam kesehatan dan lindungan Allah.\n\nIzin menyampaikan pengingat rutin donasi *Dakwah Pelosok* untuk periode *{bulan}* sebesar *{nominal}* melalui *{lembaga}*.\n\nPenyaluran dapat melalui rekening resmi:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor ini.\n\n_Syukran wa jazakumullahu khairan._\n_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._\n_Aamiin._",
-  "Bismillah, Assalamu'alaikum {sapaan} *{nama}*.\n\nMengingatkan dengan penuh hormat untuk jadwal donasi tetap *Dakwah Pelosok* periode *{bulan}* (Komitmen: *{nominal}*).\n\nSalurkan melalui rekening resmi berikut:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor ini.\n\n_Syukran wa jazakumullahu khairan._\n_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._\n_Aamiin._",
-  "Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*.\n\nWaktu kebaikan bulan *{bulan}* telah tiba. Izin mengingatkan komitmen donasi *Dakwah Pelosok* sebesar *{nominal}* bersama *{lembaga}*.\n\nRekening resmi:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor ini.\n\n_Syukran wa jazakumullahu khairan._\n_Semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir._\n_Aamiin._"
+  "Assalamu'alaikum {sapaan} *{nama}* 🌿\nPengingat donasi tetap *{program}* periode *{bulan}* sebesar *{nominal}* ({lembaga}).\n\nRekening:\n{rekening}\n{qris_note}\n\nKonfirmasi: {link_konfirmasi} atau balas pesan ini.\n_Jazakumullahu khairan, semoga Allah lapangkan rezeki {sapaan}._",
+  "Bismillah, Assalamu'alaikum {sapaan} *{nama}*.\nIzin mengingatkan komitmen donasi *{program}* bulan *{bulan}* (*{nominal}*).\n\nSalurkan via:\n{rekening}\n{qris_note}\n\nKonfirmasi transfer: {link_konfirmasi}\n_Syukran wa jazakumullahu khairan._",
+  "Assalamu'alaikum {sapaan} *{nama}*, waktu kebaikan bulan *{bulan}* telah tiba.\nKomitmen donasi *{program}*: *{nominal}* ({lembaga}).\n\nRekening:\n{rekening}\n{qris_note}\n\nKonfirmasi: {link_konfirmasi} / japri nomor ini.\n_Barakallahu fiikum._"
 ];
 
-/** Template WA Ajakan Donatur Tetap Baru (khusus broadcast undangan calon donatur, dapat ditambah-tambah) */
+/** Template WA Ajakan Donatur Tetap Baru (ringkas, dapat ditambah-tambah) */
 const DEFAULT_WA_INVITE_TEMPLATES = [
-  "Assalamu'alaikum Warahmatullahi Wabarakatuh, {sapaan} *{nama}*.\n\nSemoga {sapaan} sekeluarga senantiasa diberikan kesehatan, kelapangan rezeki, dan keberkahan hidup.\n\nIzin mengajak {sapaan} turut mengambil bagian dalam amal jariyah mendukung para da'i di daerah pedalaman melalui program *Dakwah Pelosok* bersama *{lembaga}*.\n\nDengan komitmen rutin mulai Rp 50.000/bulan (atau sesuai kelapangan), insyaAllah ikut menjaga nyala dakwah di pelosok negeri.\n\nDaftar singkat hanya ±1 menit melalui link resmi:\n{link_daftar}\n\n_Jazakumullahu khairan katsiran atas perhatian dan doa {sapaan}._",
-  "Bismillah, Assalamu'alaikum {sapaan} *{nama}*.\n\nTahukah {sapaan}, masih banyak saudara kita di wilayah pedalaman yang menanti hadirnya pembina & da'i di tengah keterbatasan akses.\n\nMelalui *{lembaga}*, kami membuka kesempatan bagi {sapaan} untuk menjadi *Donatur Tetap Dakwah Pelosok* — insyaAllah menjadi pahala jariyah yang terus mengalir setiap bulan.\n\nPendaftaran sangat mudah (cukup isi data singkat & nominal komitmen):\n{link_daftar}\n\nAtau jika ingin berdonasi langsung, dapat melalui rekening resmi:\n{rekening}\n{qris_note}\n\n_Semoga Allah membalas kebaikan {sapaan} dengan keberkahan berlipat. Aamiin._",
-  "Assalamu'alaikum Warahmatullahi Wabarakatuh {sapaan} *{nama}*.\n\nIzin menyapa dan mengajak {sapaan} menjadi bagian dari keluarga besar *Donatur Tetap Dakwah Pelosok* (*{lembaga}*).\n\nKontribusi rutin dari para muhsinin sangat berarti untuk menguatkan perjuangan dakwah dan pembinaan umat di daerah pelosok.\n\nSilakan klik tautan berikut untuk bergabung sebagai Donatur Tetap:\n{link_daftar}\n\nJika ada pertanyaan, silakan balas pesan WhatsApp ini ya {sapaan}. _Barakallahu fiikum._"
+  "Assalamu'alaikum {sapaan} *{nama}* 🌿\nIzin mengajak {sapaan} ikut amal jariyah *Donatur Tetap {program}* bersama *{lembaga}* (komitmen fleksibel mulai {nominal}/bln).\n\nDaftar 1 menit:\n{link_daftar}\n\n_Jazakumullahu khairan atas perhatian & doanya._",
+  "Bismillah, Assalamu'alaikum {sapaan} *{nama}*.\nMari kuatkan perjuangan para da'i di pedalaman lewat program *{program}* (*{lembaga}*).\n\nDaftar Donatur Tetap: {link_daftar}\nRekening langsung:\n{rekening}\n{qris_note}\n\n_Semoga menjadi pahala jariyah yg terus mengalir. Aamiin._",
+  "Assalamu'alaikum {sapaan} *{nama}* 😊\nKami dari *{lembaga}* mengundang {sapaan} bergabung sbg *Donatur Tetap {program}* (pengingat rutin & laporan transparan).\n\nKlik daftar: {link_daftar}\n_Barakallahu fiikum, balas pesan ini bila ada pertanyaan._"
 ];
+
+/** Template WA Notif Grup Admin: Donatur Baru (ringkas & dapat diedit) */
+const DEFAULT_WA_ADMIN_REGISTER_TEMPLATE =
+  "*[Donatur Baru] {brand}*\nNama: *{nama}* ({id_donatur})\nWA: {no_wa} · {domisili}\nKomitmen: *{nominal}/bln* (Tgl {tgl_pengingat}) · Grup: {minat_grup}\nPanel: {link_admin}";
+
+/** Template WA Notif Grup Admin: Konfirmasi Pembayaran Masuk (ringkas & dapat diedit) */
+const DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE =
+  "*[Konfirmasi Donasi] {brand}*\n{jenis_donatur}: *{nama}* ({id_donatur})\nNominal: *{nominal}* · Periode: {bulan}\nTgl Transfer: {tanggal_transfer} · {bank_tujuan}\nBukti: {link_bukti}\nVerifikasi: {link_admin}";
 
 /** 1 Template Email Pendaftaran Awal */
 const DEFAULT_EMAIL_TEMPLATE_DAFTAR = {
-  subject: 'Selamat Bergabung di {lembaga} — Donatur Tetap Dakwah Pelosok ({id_donatur})',
-  body: "Assalamu'alaikum Warahmatullahi Wabarakatuh,\n\nYth. {sapaan} {nama},\n\nTerima kasih telah bergabung sebagai Donatur Tetap Program Dakwah Pelosok bersama {lembaga}.\n\nRincian Data Donatur:\n• ID Donatur: {id_donatur}\n• Nama Lengkap: {nama}\n• Jenis Kelamin: {jenis_kelamin}\n• Domisili: {domisili}\n• Nominal Komitmen: {nominal} / bulan\n• Jadwal Pengingat Rutin: Setiap tanggal {tgl_pengingat}\n\nPenyaluran donasi dapat melalui rekening resmi berikut:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor WhatsApp resmi kami.\n{link_grup_section}\nSyukran wa jazakumullahu khairan.\nSemoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir.\nAamiin.\n\nWassalamu'alaikum Warahmatullahi Wabarakatuh,\n{lembaga}"
+  subject: 'Selamat Bergabung di {lembaga} — Donatur Tetap {program} ({id_donatur})',
+  body: "Assalamu'alaikum Warahmatullahi Wabarakatuh,\n\nYth. {sapaan} {nama},\n\nTerima kasih telah bergabung sebagai Donatur Tetap Program {program} bersama {lembaga}.\n\nRincian Data Donatur:\n• ID Donatur: {id_donatur}\n• Nama Lengkap: {nama}\n• Domisili: {domisili}\n• Komitmen Bulanan: {nominal} / bulan (Pengingat tgl {tgl_pengingat})\n\nRekening resmi penyaluran:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer: {link_konfirmasi}\n{link_grup_section}\nJazakumullahu khairan, semoga Allah membalas dengan keberkahan rezeki dan pahala jariyah.\n\nWassalamu'alaikum Warahmatullahi Wabarakatuh,\n{lembaga}"
 };
 
 /** 1 Template Email Pengingat / Reminder Bulanan */
 const DEFAULT_EMAIL_TEMPLATE_REMINDER = {
-  subject: 'Pengingat Donasi Tetap Dakwah Pelosok ({bulan}) — {lembaga}',
-  body: "Assalamu'alaikum Warahmatullahi Wabarakatuh,\n\nYth. {sapaan} {nama},\n\nSemoga {sapaan} beserta keluarga senantiasa dalam lindungan dan keberkahan Allah.\nDengan hormat kami menyampaikan pengingat donasi tetap Dakwah Pelosok periode {bulan} sebesar {nominal}.\n\nPenyaluran donasi dapat melalui rekening resmi berikut:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer dapat dikirim melalui web:\n{link_konfirmasi}\natau melalui japri admin via nomor WhatsApp resmi kami.\n\nSyukran wa jazakumullahu khairan.\nSemoga Allah membalas dengan keberkahan rezeki dan pahala jariyah yang terus mengalir.\nAamiin.\n\nWassalamu'alaikum Warahmatullahi Wabarakatuh,\n{lembaga}"
+  subject: 'Pengingat Donasi Tetap {program} ({bulan}) — {lembaga}',
+  body: "Assalamu'alaikum Warahmatullahi Wabarakatuh,\n\nYth. {sapaan} {nama},\n\nIzin menyampaikan pengingat rutin donasi tetap {program} periode {bulan} sebesar {nominal} bersama {lembaga}.\n\nRekening resmi penyaluran:\n{rekening}\n{qris_note}\n\nKonfirmasi bukti transfer: {link_konfirmasi}\n\nJazakumullahu khairan, semoga Allah lapangkan rezeki dan berkahi keluarga {sapaan}.\n\nWassalamu'alaikum Warahmatullahi Wabarakatuh,\n{lembaga}"
 };
 
 const TIMEZONE = 'Asia/Jakarta';
@@ -516,11 +534,13 @@ function setupDatabase() {
   ensureMigratedV3GrupFollowupAndNonAktif_(ss);
   backfillDonasiLainnyaSheet_(ss);
 
-  // Pasang trigger berkala 5 menit untuk mengirim antrean terjadwal & follow-up 1 menit
+  // Pasang trigger berkala 5 menit (antrean) & 10 menit (cadangan rekap otomatis harian)
   let triggerStatus = '';
   try {
-    ensureRecurringQueueTrigger_();
-    triggerStatus = ' Trigger antrean terjadwal aktif.';
+    const trigRes = ensureAutoReportTriggers_(true);
+    triggerStatus = trigRes.ok
+      ? ' Trigger antrean & notifikasi otomatis harian aktif (' + trigRes.triggerCount + ' trigger).'
+      : ' Peringatan Trigger: ' + (trigRes.error || 'Gagal memasang trigger.');
   } catch (trigErr) {
     triggerStatus = ' Peringatan Trigger: ' + (trigErr && trigErr.message ? trigErr.message : String(trigErr));
   }
@@ -554,22 +574,126 @@ function setupSheets() {
   return setupDatabase();
 }
 
+/**
+ * Fungsi publik Apps Script: jalankan sekali dari editor Apps Script bila ingin
+ * memastikan izin ScriptApp aktif dan memasang trigger notifikasi otomatis harian.
+ */
+function aktifkanNotifikasiOtomatis() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  if (sheet) {
+    const current = loadConfigObject_(ss);
+    const curAuto = Object.assign({}, current.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER);
+    curAuto.enabled = true;
+    upsertSettingKey_(sheet, 'autoReportConfig', JSON.stringify(curAuto));
+    SpreadsheetApp.flush();
+  }
+  const trigRes = ensureAutoReportTriggers_(true);
+  const health = getAutoReportHealth_(loadConfigObject_(ss));
+  Logger.log('aktifkanNotifikasiOtomatis(): ' + JSON.stringify({ trigRes: trigRes, health: health }));
+  return { ok: trigRes.ok, health: health };
+}
+
 function ensureRecurringQueueTrigger_() {
-  const triggers = ScriptApp.getProjectTriggers();
-  let hasRecurring = false;
-  for (let i = 0; i < triggers.length; i++) {
-    const t = triggers[i];
-    if (t.getHandlerFunction() === 'processScheduledMessagesRecurring') {
-      hasRecurring = true;
-      break;
+  return ensureAutoReportTriggers_(false);
+}
+
+function ensureAutoReportTriggers_(includeDedicatedReportTrigger) {
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    let recurringCount = 0;
+    let dedicatedCount = 0;
+    for (let i = 0; i < triggers.length; i++) {
+      const t = triggers[i];
+      const fn = t.getHandlerFunction();
+      if (fn === 'processScheduledMessagesRecurring') {
+        recurringCount++;
+        // Bersihkan duplikat trigger berlebih bila ada > 1
+        if (recurringCount > 1) {
+          try { ScriptApp.deleteTrigger(t); } catch (e) {}
+        }
+      } else if (fn === 'runScheduledAutoReport') {
+        dedicatedCount++;
+        if (dedicatedCount > 1) {
+          try { ScriptApp.deleteTrigger(t); } catch (e) {}
+        }
+      }
     }
+
+    if (recurringCount === 0) {
+      ScriptApp.newTrigger('processScheduledMessagesRecurring')
+        .timeBased()
+        .everyMinutes(5)
+        .create();
+      recurringCount = 1;
+    }
+
+    if (includeDedicatedReportTrigger && dedicatedCount === 0) {
+      ScriptApp.newTrigger('runScheduledAutoReport')
+        .timeBased()
+        .everyMinutes(10)
+        .create();
+      dedicatedCount = 1;
+    }
+
+    return {
+      ok: true,
+      recurringTriggerActive: recurringCount > 0,
+      dedicatedReportTriggerActive: dedicatedCount > 0,
+      triggerCount: (recurringCount > 0 ? 1 : 0) + (dedicatedCount > 0 ? 1 : 0),
+      error: ''
+    };
+  } catch (err) {
+    const errMsg = err && err.message ? err.message : String(err);
+    Logger.log('Peringatan ensureAutoReportTriggers_: ' + errMsg);
+    return {
+      ok: false,
+      recurringTriggerActive: false,
+      dedicatedReportTriggerActive: false,
+      triggerCount: 0,
+      error: errMsg
+    };
   }
-  if (!hasRecurring) {
-    ScriptApp.newTrigger('processScheduledMessagesRecurring')
-      .timeBased()
-      .everyMinutes(5)
-      .create();
+}
+
+function getAutoReportHealth_(configObj) {
+  const cfg = configObj || {};
+  const autoCfg = cfg.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER;
+  const now = new Date();
+  const todayIso = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const serverTimeWib = Utilities.formatDate(now, TIMEZONE, 'dd/MM/yyyy HH:mm') + ' WIB';
+  const destRaw = String(autoCfg.targetDestination || '').trim() || String(cfg.adminWaGroupId || '').trim();
+  const destCheck = normalizeWaDestinationServer_(destRaw);
+
+  let recurringActive = false;
+  let dedicatedActive = false;
+  let triggerError = '';
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    for (let i = 0; i < triggers.length; i++) {
+      const fn = triggers[i].getHandlerFunction();
+      if (fn === 'processScheduledMessagesRecurring') recurringActive = true;
+      if (fn === 'runScheduledAutoReport') dedicatedActive = true;
+    }
+  } catch (err) {
+    triggerError = err && err.message ? err.message : String(err);
   }
+
+  return {
+    triggerInstalled: recurringActive || dedicatedActive,
+    recurringTriggerActive: recurringActive,
+    dedicatedReportTriggerActive: dedicatedActive,
+    triggerCount: (recurringActive ? 1 : 0) + (dedicatedActive ? 1 : 0),
+    hasWaApiKey: Boolean(String(cfg.waApiKey || '').trim()),
+    hasDestination: Boolean(destCheck.valid),
+    effectiveDestinationLabel: destCheck.valid
+      ? (autoCfg.targetLabel || (destCheck.kind === 'group' ? (cfg.adminWaGroupName || 'Grup WA Admin Utama') : destCheck.destination))
+      : 'Belum diatur',
+    serverTimeWib: serverTimeWib,
+    todayIso: todayIso,
+    alreadySentToday: Boolean(autoCfg.lastRunDate && autoCfg.lastRunDate === todayIso),
+    triggerError: triggerError
+  };
 }
 
 function scheduleOneTimeQueueTrigger_(delayMs) {
@@ -1043,6 +1167,7 @@ function verifyFileMagicBytes_(bytes, mimeType) {
 function sanitizeConfigForRole_(configObj, adminUser) {
   const safeConfig = Object.assign({}, configObj || {});
   const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
+  safeConfig.autoReportHealth = getAutoReportHealth_(configObj);
   if (!isSuperAdmin) {
     safeConfig.waApiKey = '';
     safeConfig.waEndpointUrl = '';
@@ -1213,7 +1338,9 @@ function doPost(e) {
       updateQueueItems: true,
       uploadBroadcastFlyer: true,
       saveInviteTemplates: true,
-      saveReportSettings: true
+      saveReportSettings: true,
+      saveAppTextsAndNotif: true,
+      syncAutoReportTrigger: true
     };
 
     const superAdminOnlyActions = {
@@ -1341,6 +1468,12 @@ function doPost(e) {
       case 'saveReportSettings':
         result = handleSaveReportSettings_(payload, verifiedAdmin);
         break;
+      case 'saveAppTextsAndNotif':
+        result = handleSaveAppTextsAndNotif_(payload, verifiedAdmin);
+        break;
+      case 'syncAutoReportTrigger':
+        result = handleSyncAutoReportTrigger_(payload, verifiedAdmin);
+        break;
       default:
         return jsonResponse_({
           status: 'error',
@@ -1383,8 +1516,18 @@ function sanitizeLegacyBrandText_(val) {
 function buildDefaultSettingsMap_() {
   return {
     namaLembaga: NAMA_LEMBAGA,
+    appBrandName: DEFAULT_APP_BRAND_NAME,
+    appProgramFocus: DEFAULT_APP_PROGRAM_FOCUS,
     tagline: TAGLINE_LEMBAGA,
     logoUrl: DEFAULT_LOGO_URL,
+    faviconUrl: '',
+    browserTitleFormat: DEFAULT_BROWSER_TITLE_FORMAT,
+    publicDaftarTitle: DEFAULT_PUBLIC_DAFTAR_TITLE,
+    publicDaftarSubtitle: DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+    publicBayarTitle: DEFAULT_PUBLIC_BAYAR_TITLE,
+    publicBayarSubtitle: DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+    adminLoginTitle: DEFAULT_ADMIN_LOGIN_TITLE,
+    adminLoginSubtitle: DEFAULT_ADMIN_LOGIN_SUBTITLE,
     qrisUrl: '',
     qrisMerchantName: 'DAIKITA — Dakwah Pelosok',
     showQris: 'true',
@@ -1401,6 +1544,8 @@ function buildDefaultSettingsMap_() {
     waFollowupDelaySec: '60',
     waReminderTemplates: JSON.stringify(DEFAULT_WA_REMINDER_TEMPLATES),
     waInviteTemplates: JSON.stringify(DEFAULT_WA_INVITE_TEMPLATES),
+    waAdminRegisterTemplate: DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
+    waAdminPaymentTemplate: DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
     showWaGroupPublic: 'true',
     waGroupName: 'Donatur Tetap DAIKITA — Dakwah Pelosok',
     waGroupLink: '',
@@ -1415,6 +1560,7 @@ function buildDefaultSettingsMap_() {
     enableEmailNotif: 'true',
     emailSenderAlias: DEFAULT_EMAIL_ALIAS,
     emailSenderName: DEFAULT_EMAIL_SENDER_NAME,
+    emailFooterNote: DEFAULT_EMAIL_FOOTER_NOTE,
     emailTemplateDaftar: JSON.stringify(DEFAULT_EMAIL_TEMPLATE_DAFTAR),
     emailTemplateReminder: JSON.stringify(DEFAULT_EMAIL_TEMPLATE_REMINDER),
     emailTemplates: JSON.stringify([DEFAULT_EMAIL_TEMPLATE_DAFTAR, DEFAULT_EMAIL_TEMPLATE_REMINDER]),
@@ -1512,8 +1658,18 @@ function loadConfigObject_(ss) {
 
   return {
     namaLembaga: sanitizeLegacyBrandText_(rawMap.namaLembaga || NAMA_LEMBAGA) || NAMA_LEMBAGA,
+    appBrandName: String(rawMap.appBrandName || '').trim() || sanitizeLegacyBrandText_(rawMap.namaLembaga || DEFAULT_APP_BRAND_NAME) || DEFAULT_APP_BRAND_NAME,
+    appProgramFocus: String(rawMap.appProgramFocus || '').trim() || DEFAULT_APP_PROGRAM_FOCUS,
     tagline: String(rawMap.tagline || TAGLINE_LEMBAGA).trim() || TAGLINE_LEMBAGA,
     logoUrl: String(rawMap.logoUrl || DEFAULT_LOGO_URL).trim() || DEFAULT_LOGO_URL,
+    faviconUrl: String(rawMap.faviconUrl || '').trim(),
+    browserTitleFormat: String(rawMap.browserTitleFormat || '').trim() || DEFAULT_BROWSER_TITLE_FORMAT,
+    publicDaftarTitle: String(rawMap.publicDaftarTitle || '').trim() || DEFAULT_PUBLIC_DAFTAR_TITLE,
+    publicDaftarSubtitle: String(rawMap.publicDaftarSubtitle || '').trim() || DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+    publicBayarTitle: String(rawMap.publicBayarTitle || '').trim() || DEFAULT_PUBLIC_BAYAR_TITLE,
+    publicBayarSubtitle: String(rawMap.publicBayarSubtitle || '').trim() || DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+    adminLoginTitle: String(rawMap.adminLoginTitle || '').trim() || DEFAULT_ADMIN_LOGIN_TITLE,
+    adminLoginSubtitle: String(rawMap.adminLoginSubtitle || '').trim() || DEFAULT_ADMIN_LOGIN_SUBTITLE,
     qrisUrl: String(rawMap.qrisUrl || '').trim(),
     qrisMerchantName: sanitizeLegacyBrandText_(rawMap.qrisMerchantName || NAMA_LEMBAGA) || NAMA_LEMBAGA,
     showQris: String(rawMap.showQris || 'true').toLowerCase() !== 'false',
@@ -1530,6 +1686,8 @@ function loadConfigObject_(ss) {
     waFollowupDelaySec: delayNum >= 15 && delayNum <= 600 ? delayNum : 60,
     waReminderTemplates: parsedWaReminderTemplates,
     waInviteTemplates: parsedWaInviteTemplates,
+    waAdminRegisterTemplate: String(rawMap.waAdminRegisterTemplate || '').trim() || DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
+    waAdminPaymentTemplate: String(rawMap.waAdminPaymentTemplate || '').trim() || DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
     showWaGroupPublic: String(rawMap.showWaGroupPublic || 'true').toLowerCase() !== 'false',
     waGroupName: sanitizeLegacyBrandText_(rawMap.waGroupName || 'Donatur Tetap DAIKITA — Dakwah Pelosok'),
     waGroupLink: String(rawMap.waGroupLink || '').trim(),
@@ -1545,6 +1703,7 @@ function loadConfigObject_(ss) {
     enableEmailNotif: String(rawMap.enableEmailNotif || 'true').toLowerCase() !== 'false',
     emailSenderAlias: effectiveEmailAlias,
     emailSenderName: sanitizeLegacyBrandText_(effectiveEmailName) || DEFAULT_EMAIL_SENDER_NAME,
+    emailFooterNote: String(rawMap.emailFooterNote || '').trim() || DEFAULT_EMAIL_FOOTER_NOTE,
     emailTemplateDaftar: parsedEmailDaftar,
     emailTemplateReminder: parsedEmailReminder,
     emailTemplates: [parsedEmailDaftar, parsedEmailReminder],
@@ -1778,8 +1937,18 @@ function handleSavePengaturan_(payload) {
 
   const updatedMap = {
     namaLembaga: sanitizeLegacyBrandText_(payload.namaLembaga || current.namaLembaga) || NAMA_LEMBAGA,
+    appBrandName: String(payload.appBrandName !== undefined ? payload.appBrandName : current.appBrandName).trim() || current.appBrandName || DEFAULT_APP_BRAND_NAME,
+    appProgramFocus: String(payload.appProgramFocus !== undefined ? payload.appProgramFocus : current.appProgramFocus).trim() || current.appProgramFocus || DEFAULT_APP_PROGRAM_FOCUS,
     tagline: sanitizeTextInput_(payload.tagline || current.tagline, 200, false) || TAGLINE_LEMBAGA,
     logoUrl: logoUrl,
+    faviconUrl: String(payload.faviconUrl !== undefined ? payload.faviconUrl : current.faviconUrl).trim(),
+    browserTitleFormat: String(payload.browserTitleFormat !== undefined ? payload.browserTitleFormat : current.browserTitleFormat).trim() || DEFAULT_BROWSER_TITLE_FORMAT,
+    publicDaftarTitle: String(payload.publicDaftarTitle !== undefined ? payload.publicDaftarTitle : current.publicDaftarTitle).trim() || DEFAULT_PUBLIC_DAFTAR_TITLE,
+    publicDaftarSubtitle: String(payload.publicDaftarSubtitle !== undefined ? payload.publicDaftarSubtitle : current.publicDaftarSubtitle).trim() || DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+    publicBayarTitle: String(payload.publicBayarTitle !== undefined ? payload.publicBayarTitle : current.publicBayarTitle).trim() || DEFAULT_PUBLIC_BAYAR_TITLE,
+    publicBayarSubtitle: String(payload.publicBayarSubtitle !== undefined ? payload.publicBayarSubtitle : current.publicBayarSubtitle).trim() || DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+    adminLoginTitle: String(payload.adminLoginTitle !== undefined ? payload.adminLoginTitle : current.adminLoginTitle).trim() || DEFAULT_ADMIN_LOGIN_TITLE,
+    adminLoginSubtitle: String(payload.adminLoginSubtitle !== undefined ? payload.adminLoginSubtitle : current.adminLoginSubtitle).trim() || DEFAULT_ADMIN_LOGIN_SUBTITLE,
     qrisUrl: qrisUrl,
     qrisMerchantName: sanitizeLegacyBrandText_(
       payload.qrisMerchantName !== undefined ? payload.qrisMerchantName : current.qrisMerchantName
@@ -1800,6 +1969,12 @@ function handleSavePengaturan_(payload) {
     waFollowupDelaySec: String(safeDelay),
     waReminderTemplates: JSON.stringify(waReminderInput.length > 0 ? waReminderInput : current.waReminderTemplates),
     waInviteTemplates: JSON.stringify(waInviteInput.length > 0 ? waInviteInput : current.waInviteTemplates),
+    waAdminRegisterTemplate:
+      String(payload.waAdminRegisterTemplate !== undefined ? payload.waAdminRegisterTemplate : current.waAdminRegisterTemplate).trim() ||
+      DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
+    waAdminPaymentTemplate:
+      String(payload.waAdminPaymentTemplate !== undefined ? payload.waAdminPaymentTemplate : current.waAdminPaymentTemplate).trim() ||
+      DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
     showWaGroupPublic: payload.showWaGroupPublic === false ? 'false' : 'true',
     waGroupName: sanitizeLegacyBrandText_(
       payload.waGroupName !== undefined ? payload.waGroupName : current.waGroupName
@@ -1828,6 +2003,9 @@ function handleSavePengaturan_(payload) {
       sanitizeLegacyBrandText_(
         payload.emailSenderName !== undefined ? payload.emailSenderName : current.emailSenderName
       ) || DEFAULT_EMAIL_SENDER_NAME,
+    emailFooterNote:
+      String(payload.emailFooterNote !== undefined ? payload.emailFooterNote : current.emailFooterNote).trim() ||
+      DEFAULT_EMAIL_FOOTER_NOTE,
     emailTemplateDaftar: JSON.stringify(emailDaftarInput),
     emailTemplateReminder: JSON.stringify(emailReminderInput),
     emailTemplates: JSON.stringify([emailDaftarInput, emailReminderInput]),
@@ -1840,12 +2018,226 @@ function handleSavePengaturan_(payload) {
   SpreadsheetApp.flush();
   invalidatePublicConfigCache_();
 
+  const freshCfg = loadConfigObject_(ss);
+  freshCfg.autoReportHealth = getAutoReportHealth_(freshCfg);
+
   return {
     status: 'success',
     message: 'Pengaturan aplikasi berhasil disimpan.',
     data: {
-      config: loadConfigObject_(ss)
+      config: freshCfg
     }
+  };
+}
+
+/**
+ * Endpoint khusus Admin & Super Admin untuk mengubah seluruh teks tampilan aplikasi,
+ * favicon, format notifikasi WA, format notifikasi Email, dan pengaturan rekap harian
+ * tanpa menyentuh kredensial sensitif (API Key WA / Rekening).
+ */
+function handleSaveAppTextsAndNotif_(payload, verifiedAdmin) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  }
+  const current = loadConfigObject_(ss);
+
+  if (payload.faviconUrl !== undefined) {
+    const cleanFav = String(payload.faviconUrl || '').trim();
+    if (cleanFav && !isSafeExternalHttpUrl_(cleanFav, { requireHttps: false, blockPrivateHosts: true })) {
+      return { status: 'error', message: 'URL Favicon tidak valid (wajib diawali https:// atau kosongkan untuk default).' };
+    }
+    upsertSettingKey_(sheet, 'faviconUrl', cleanFav);
+  }
+
+  const singleTextFields = [
+    ['appBrandName', 120, DEFAULT_APP_BRAND_NAME],
+    ['appProgramFocus', 120, DEFAULT_APP_PROGRAM_FOCUS],
+    ['namaLembaga', 140, NAMA_LEMBAGA],
+    ['tagline', 240, TAGLINE_LEMBAGA],
+    ['browserTitleFormat', 140, DEFAULT_BROWSER_TITLE_FORMAT],
+    ['publicDaftarTitle', 180, DEFAULT_PUBLIC_DAFTAR_TITLE],
+    ['publicDaftarSubtitle', 400, DEFAULT_PUBLIC_DAFTAR_SUBTITLE],
+    ['publicBayarTitle', 180, DEFAULT_PUBLIC_BAYAR_TITLE],
+    ['publicBayarSubtitle', 400, DEFAULT_PUBLIC_BAYAR_SUBTITLE],
+    ['adminLoginTitle', 140, DEFAULT_ADMIN_LOGIN_TITLE],
+    ['adminLoginSubtitle', 320, DEFAULT_ADMIN_LOGIN_SUBTITLE],
+    ['catatanPembayaran', 360, current.catatanPembayaran],
+    ['callCenterLabel', 100, DEFAULT_CALL_CENTER_LABEL],
+    ['emailSenderName', 120, DEFAULT_EMAIL_SENDER_NAME],
+    ['emailFooterNote', 240, DEFAULT_EMAIL_FOOTER_NOTE]
+  ];
+
+  for (let i = 0; i < singleTextFields.length; i++) {
+    const key = singleTextFields[i][0];
+    const maxLen = singleTextFields[i][1];
+    const fallbackVal = singleTextFields[i][2];
+    if (payload[key] !== undefined) {
+      const cleaned = sanitizeTextInput_(payload[key], maxLen, false) || fallbackVal;
+      upsertSettingKey_(sheet, key, cleaned);
+    }
+  }
+
+  const multiLineTemplates = [
+    ['waManualConfirmTemplate', DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE],
+    ['waAdminRegisterTemplate', DEFAULT_WA_ADMIN_REGISTER_TEMPLATE],
+    ['waAdminPaymentTemplate', DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE]
+  ];
+  for (let m = 0; m < multiLineTemplates.length; m++) {
+    const tKey = multiLineTemplates[m][0];
+    const tFallback = multiLineTemplates[m][1];
+    if (payload[tKey] !== undefined) {
+      const cleanBody = String(payload[tKey] || '').trim().substring(0, 3500) || tFallback;
+      upsertSettingKey_(sheet, tKey, cleanBody);
+    }
+  }
+
+  const arrayTemplateFields = [
+    ['waTemplates', DEFAULT_WA_TEMPLATES],
+    ['waFollowupTemplates', DEFAULT_WA_FOLLOWUP_TEMPLATES],
+    ['waReminderTemplates', DEFAULT_WA_REMINDER_TEMPLATES],
+    ['waInviteTemplates', DEFAULT_WA_INVITE_TEMPLATES]
+  ];
+  for (let a = 0; a < arrayTemplateFields.length; a++) {
+    const aKey = arrayTemplateFields[a][0];
+    const aFallback = arrayTemplateFields[a][1];
+    if (Array.isArray(payload[aKey])) {
+      const cleanedArr = payload[aKey]
+        .map(function (t) { return String(t || '').trim().substring(0, 3500); })
+        .filter(Boolean)
+        .slice(0, 10);
+      upsertSettingKey_(sheet, aKey, JSON.stringify(cleanedArr.length > 0 ? cleanedArr : aFallback));
+    }
+  }
+
+  if (payload.waFollowupDelaySec !== undefined) {
+    const dNum = parseNumber_(payload.waFollowupDelaySec);
+    const safeDelay = dNum >= 15 && dNum <= 600 ? Math.round(dNum) : current.waFollowupDelaySec || 60;
+    upsertSettingKey_(sheet, 'waFollowupDelaySec', String(safeDelay));
+  }
+
+  if (payload.enableWaNotif !== undefined) {
+    upsertSettingKey_(sheet, 'enableWaNotif', payload.enableWaNotif === false ? 'false' : 'true');
+  }
+  if (payload.enableEmailNotif !== undefined) {
+    upsertSettingKey_(sheet, 'enableEmailNotif', payload.enableEmailNotif === false ? 'false' : 'true');
+  }
+  if (payload.enableAdminWaGroupNotif !== undefined) {
+    upsertSettingKey_(sheet, 'enableAdminWaGroupNotif', payload.enableAdminWaGroupNotif === true ? 'true' : 'false');
+  }
+
+  let nextEmailDaftar = current.emailTemplateDaftar || DEFAULT_EMAIL_TEMPLATE_DAFTAR;
+  if (payload.emailTemplateDaftar && typeof payload.emailTemplateDaftar === 'object') {
+    const subj = String(payload.emailTemplateDaftar.subject || '').trim().substring(0, 240);
+    const body = String(payload.emailTemplateDaftar.body || '').trim().substring(0, 5000);
+    if (subj && body) {
+      nextEmailDaftar = { subject: subj, body: body };
+      upsertSettingKey_(sheet, 'emailTemplateDaftar', JSON.stringify(nextEmailDaftar));
+    }
+  }
+
+  let nextEmailReminder = current.emailTemplateReminder || DEFAULT_EMAIL_TEMPLATE_REMINDER;
+  if (payload.emailTemplateReminder && typeof payload.emailTemplateReminder === 'object') {
+    const subjR = String(payload.emailTemplateReminder.subject || '').trim().substring(0, 240);
+    const bodyR = String(payload.emailTemplateReminder.body || '').trim().substring(0, 5000);
+    if (subjR && bodyR) {
+      nextEmailReminder = { subject: subjR, body: bodyR };
+      upsertSettingKey_(sheet, 'emailTemplateReminder', JSON.stringify(nextEmailReminder));
+    }
+  }
+  upsertSettingKey_(sheet, 'emailTemplates', JSON.stringify([nextEmailDaftar, nextEmailReminder]));
+
+  if (payload.reportTemplates && typeof payload.reportTemplates === 'object') {
+    const mergedRep = Object.assign({}, current.reportTemplates || DEFAULT_REPORT_TEMPLATES_SERVER);
+    for (let r = 0; r < VALID_REPORT_TYPES_SERVER.length; r++) {
+      const rk = VALID_REPORT_TYPES_SERVER[r];
+      if (payload.reportTemplates[rk] !== undefined) {
+        mergedRep[rk] = String(payload.reportTemplates[rk] || '').trim().substring(0, 4000) || DEFAULT_REPORT_TEMPLATES_SERVER[rk];
+      }
+    }
+    upsertSettingKey_(sheet, 'reportTemplates', JSON.stringify(mergedRep));
+  }
+
+  if (Array.isArray(payload.reportTargets)) {
+    upsertSettingKey_(sheet, 'reportTargets', JSON.stringify(parseReportTargetsServer_(payload.reportTargets)));
+  }
+
+  let triggerNote = '';
+  if (payload.autoReportConfig && typeof payload.autoReportConfig === 'object') {
+    const prevAuto = current.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER;
+    const mergedAuto = parseAutoReportConfigServer_(Object.assign({}, prevAuto, payload.autoReportConfig));
+    const scheduleChanged =
+      mergedAuto.hour !== prevAuto.hour ||
+      mergedAuto.minute !== prevAuto.minute ||
+      (!prevAuto.enabled && mergedAuto.enabled);
+    const now = new Date();
+    const curMinDay =
+      parseInt(Utilities.formatDate(now, TIMEZONE, 'HH'), 10) * 60 +
+      parseInt(Utilities.formatDate(now, TIMEZONE, 'mm'), 10);
+    const nextMinDay = mergedAuto.hour * 60 + mergedAuto.minute;
+
+    if (scheduleChanged && nextMinDay > curMinDay) {
+      mergedAuto.lastRunDate = '';
+    } else {
+      mergedAuto.lastRunDate = prevAuto.lastRunDate || '';
+    }
+    mergedAuto.lastRunAt = prevAuto.lastRunAt || '';
+    mergedAuto.lastRunStatus = prevAuto.lastRunStatus || '';
+    upsertSettingKey_(sheet, 'autoReportConfig', JSON.stringify(mergedAuto));
+
+    if (mergedAuto.enabled) {
+      const trigRes = ensureAutoReportTriggers_(true);
+      triggerNote = trigRes.ok
+        ? ' Trigger otomatis harian aktif & terverifikasi.'
+        : ' Peringatan trigger: ' + trigRes.error;
+    }
+  }
+
+  SpreadsheetApp.flush();
+  invalidatePublicConfigCache_();
+
+  return {
+    status: 'success',
+    message: 'Perubahan teks tampilan, favicon, dan format notifikasi berhasil disimpan.' + triggerNote,
+    data: {
+      config: sanitizeConfigForRole_(loadConfigObject_(ss), verifiedAdmin)
+    }
+  };
+}
+
+function handleSyncAutoReportTrigger_(payload, verifiedAdmin) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  }
+  const current = loadConfigObject_(ss);
+  const curAuto = Object.assign({}, current.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER);
+  if (payload && payload.enableAutoReport === true) {
+    curAuto.enabled = true;
+    upsertSettingKey_(sheet, 'autoReportConfig', JSON.stringify(curAuto));
+    SpreadsheetApp.flush();
+  }
+
+  const trigRes = ensureAutoReportTriggers_(true);
+  const freshCfg = loadConfigObject_(ss);
+  const safeCfg = sanitizeConfigForRole_(freshCfg, verifiedAdmin);
+
+  if (!trigRes.ok) {
+    return {
+      status: 'error',
+      message: 'Gagal memasang trigger otomatis dari Web App: ' + trigRes.error + '. Jalankan fungsi aktifkanNotifikasiOtomatis() 1x di editor Apps Script.',
+      data: { config: safeCfg }
+    };
+  }
+
+  return {
+    status: 'success',
+    message: 'Trigger notifikasi otomatis harian berhasil diaktifkan (' + trigRes.triggerCount + ' trigger berkala aktif).',
+    data: { config: safeCfg }
   };
 }
 
@@ -2380,8 +2772,18 @@ function getPublicConfig_() {
   // Strip kunci rahasia (waApiKey, waEndpointUrl, grup WA admin, dll.) dari respons publik
   const publicConfig = {
     namaLembaga: fullCfg.namaLembaga,
+    appBrandName: fullCfg.appBrandName,
+    appProgramFocus: fullCfg.appProgramFocus,
     tagline: fullCfg.tagline,
     logoUrl: fullCfg.logoUrl,
+    faviconUrl: fullCfg.faviconUrl,
+    browserTitleFormat: fullCfg.browserTitleFormat,
+    publicDaftarTitle: fullCfg.publicDaftarTitle,
+    publicDaftarSubtitle: fullCfg.publicDaftarSubtitle,
+    publicBayarTitle: fullCfg.publicBayarTitle,
+    publicBayarSubtitle: fullCfg.publicBayarSubtitle,
+    adminLoginTitle: fullCfg.adminLoginTitle,
+    adminLoginSubtitle: fullCfg.adminLoginSubtitle,
     qrisUrl: fullCfg.qrisUrl,
     qrisMerchantName: fullCfg.qrisMerchantName,
     showQris: fullCfg.showQris,
@@ -3398,14 +3800,20 @@ function renderNotifTemplate_(templateStr, donatur, config, options) {
     '{jenis_kelamin}': jk || '-',
     '{id_donatur}': donatur.idDonatur || '-',
     '{no_wa}': donatur.noWa || '-',
+    '{email}': donatur.email || '-',
     '{domisili}': domisiliLabel,
     '{nominal}': formatRupiahServer_(donatur.nominalKomitmen || 0),
     '{tgl_pengingat}': String(donatur.tglJatuhTempo || config.defaultTglPengingat || 5),
+    '{minat_grup}': donatur.minatGrupWa || 'Ya',
     '{perantara}': '-',
     '{lembaga}': config.namaLembaga || NAMA_LEMBAGA,
+    '{brand}': config.appBrandName || config.namaLembaga || DEFAULT_APP_BRAND_NAME,
+    '{program}': config.appProgramFocus || DEFAULT_APP_PROGRAM_FOCUS,
+    '{tagline}': config.tagline || TAGLINE_LEMBAGA,
     '{rekening}': formatRekeningTextServer_(config.infoRekening),
     '{link_daftar}': APP_PUBLIC_URL,
     '{link_konfirmasi}': APP_BAYAR_URL,
+    '{link_admin}': APP_ADMIN_URL,
     '{bulan}': bulanLabel,
     '{link_grup}': groupLink || '-',
     '{nama_grup}': groupName,
@@ -4278,12 +4686,26 @@ function handleSaveReportSettings_(payload, adminUser) {
 
   let nextAuto = current.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER;
   if (payload.autoReportConfig && typeof payload.autoReportConfig === 'object') {
-    const mergedAuto = Object.assign({}, nextAuto, payload.autoReportConfig);
+    const prevAuto = current.autoReportConfig || DEFAULT_AUTO_REPORT_CONFIG_SERVER;
+    const mergedAuto = Object.assign({}, prevAuto, payload.autoReportConfig);
     nextAuto = parseAutoReportConfigServer_(mergedAuto);
-    // Pertahankan catatan lastRun terakhir kecuali jadwal direset
-    nextAuto.lastRunDate = current.autoReportConfig ? current.autoReportConfig.lastRunDate : '';
-    nextAuto.lastRunAt = current.autoReportConfig ? current.autoReportConfig.lastRunAt : '';
-    nextAuto.lastRunStatus = current.autoReportConfig ? current.autoReportConfig.lastRunStatus : '';
+    const scheduleChanged =
+      nextAuto.hour !== prevAuto.hour ||
+      nextAuto.minute !== prevAuto.minute ||
+      (!prevAuto.enabled && nextAuto.enabled);
+    const now = new Date();
+    const curMinDay =
+      parseInt(Utilities.formatDate(now, TIMEZONE, 'HH'), 10) * 60 +
+      parseInt(Utilities.formatDate(now, TIMEZONE, 'mm'), 10);
+    const nextMinDay = nextAuto.hour * 60 + nextAuto.minute;
+
+    if (scheduleChanged && nextMinDay > curMinDay) {
+      nextAuto.lastRunDate = '';
+    } else {
+      nextAuto.lastRunDate = prevAuto.lastRunDate || '';
+    }
+    nextAuto.lastRunAt = prevAuto.lastRunAt || '';
+    nextAuto.lastRunStatus = prevAuto.lastRunStatus || '';
   }
 
   upsertSettingKey_(sheet, 'reportTemplates', JSON.stringify(nextTemplates));
@@ -4291,13 +4713,17 @@ function handleSaveReportSettings_(payload, adminUser) {
   upsertSettingKey_(sheet, 'autoReportConfig', JSON.stringify(nextAuto));
   SpreadsheetApp.flush();
 
+  let triggerMsg = '';
   if (nextAuto.enabled) {
-    ensureRecurringQueueTrigger_();
+    const trigRes = ensureAutoReportTriggers_(true);
+    triggerMsg = trigRes.ok
+      ? ' Trigger otomatis harian aktif & siap berjalan.'
+      : ' Peringatan trigger: ' + trigRes.error;
   }
 
   return {
     status: 'success',
-    message: 'Pengaturan template & jadwal rekap otomatis berhasil disimpan.',
+    message: 'Pengaturan template & jadwal rekap otomatis berhasil disimpan.' + triggerMsg,
     data: {
       config: sanitizeConfigForRole_(loadConfigObject_(ss), adminUser)
     }
@@ -4388,12 +4814,13 @@ function executeAutoReport_(ss, config, autoCfg, senderLabel, markTodayRun) {
   const targetCheck = normalizeWaDestinationServer_(destRaw);
   if (!targetCheck.valid) {
     const msg = 'Tujuan WA untuk rekap otomatis belum diatur atau tidak valid.';
-    updateAutoReportRunMeta_(ss, config, markTodayRun, false, msg);
+    // JANGAN kunci lastRunDate pada kegagalan agar tetap bisa berjalan otomatis begitu tujuan diperbaiki
+    updateAutoReportRunMeta_(ss, config, false, false, msg);
     return { ok: false, detail: msg };
   }
   if (!config.waApiKey) {
     const msg = 'API Key nomor WA belum diatur di Pengaturan.';
-    updateAutoReportRunMeta_(ss, config, markTodayRun, false, msg);
+    updateAutoReportRunMeta_(ss, config, false, false, msg);
     return { ok: false, detail: msg };
   }
 
@@ -4418,9 +4845,56 @@ function executeAutoReport_(ss, config, autoCfg, senderLabel, markTodayRun) {
     }
   }
 
-  const sendRes = sendWaToTarget_(targetCheck.destination, bundle.messageText, config, mediaUrl);
-  if (!sendRes.ok && tempFileId) {
+  let sendRes = sendWaToTarget_(targetCheck.destination, bundle.messageText, config, mediaUrl);
+  // Fallback otomatis ke teks saja jika pengiriman dengan gambar gagal
+  if (!sendRes.ok && mediaUrl) {
+    if (tempFileId) trashTempGraphicFileNow_(tempFileId);
+    tempFileId = '';
+    const textFallbackRes = sendWaToTarget_(targetCheck.destination, bundle.messageText, config, '');
+    if (textFallbackRes.ok) {
+      sendRes = {
+        ok: true,
+        detail: textFallbackRes.detail + ' (fallback teks karena gambar gagal)'
+      };
+      mediaUrl = '';
+    }
+  } else if (!sendRes.ok && tempFileId) {
     trashTempGraphicFileNow_(tempFileId);
+  }
+
+  // Jika tetap gagal, catat ke Antrean_Pesan dengan status 'Gagal' agar tampil di Riwayat Notifikasi & bisa dicoba ulang
+  if (!sendRes.ok) {
+    try {
+      let qSheet = ss.getSheetByName(SHEET_NAMES.ANTREAN);
+      if (!qSheet) {
+        qSheet = ensureSheetWithHeaders_(ss, SHEET_NAMES.ANTREAN, HEADERS.Antrean_Pesan, {
+          textHeaders: ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim']
+        });
+      }
+      const nowStr = formatTimestamp_(new Date());
+      const failId = 'AUTO-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyMMddHHmmss') + '-' + ('000' + Math.floor(Math.random() * 1000)).slice(-3);
+      appendRowByHeaderMap_(
+        qSheet,
+        {
+          ID_Antrean: failId,
+          Waktu_Buat: nowStr,
+          Jadwal_Kirim: nowStr,
+          Jenis_Pesan: 'Rekap Otomatis Harian',
+          ID_Donatur: 'AUTO',
+          Nama_Donatur: targetLabel,
+          No_WA: targetCheck.destination,
+          Isi_Pesan: bundle.messageText,
+          Media_Url: '',
+          Status: 'Gagal',
+          Keterangan_Hasil: sendRes.detail,
+          Waktu_Terkirim: ''
+        },
+        ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim'],
+        []
+      );
+    } catch (qFailErr) {
+      Logger.log('Info catat gagal auto-report ke Antrean_Pesan: ' + qFailErr);
+    }
   }
 
   const archiveRes = logDashboardReportArchive_(ss, {
@@ -4849,20 +5323,10 @@ function sendAdminGroupNotifForRegister_(donatur, config) {
     return { attempted: false, ok: false, detail: 'ID Grup WA Admin belum diatur.' };
   }
 
-  const wilayah = [donatur.domisili, donatur.provinsi, donatur.pulau].filter(Boolean).join(', ') || '-';
-  const msg =
-    '*[DAIKITA] Pendaftaran Donatur Tetap Baru*\n\n' +
-    '• ID Donatur: *' + (donatur.idDonatur || '-') + '*\n' +
-    '• Nama Lengkap: *' + (donatur.namaLengkap || '-') + '*\n' +
-    '• Jenis Kelamin: ' + (donatur.jenisKelamin || '-') + '\n' +
-    '• No. WhatsApp: ' + (donatur.noWa || '-') + '\n' +
-    '• Email: ' + (donatur.email || '-') + '\n' +
-    '• Asal Daerah: ' + wilayah + '\n' +
-    '• Nominal Komitmen: *' + formatRupiahServer_(donatur.nominalKomitmen || 0) + ' / bulan*\n' +
-    '• Tanggal Pengingat: Tanggal ' + (donatur.tglJatuhTempo || 5) + ' setiap bulan\n' +
-    '• Bersedia Masuk Grup WA: ' + (donatur.minatGrupWa || 'Ya') + '\n' +
-    '• Waktu Daftar: ' + (donatur.tanggalDaftar || formatTimestamp_(new Date())) + '\n\n' +
-    'Kelola data: ' + APP_ADMIN_URL;
+  const tpl = String(config.waAdminRegisterTemplate || '').trim() || DEFAULT_WA_ADMIN_REGISTER_TEMPLATE;
+  const msg = renderNotifTemplate_(tpl, donatur, config, { includeGroupLink: false })
+    .split('{waktu_daftar}')
+    .join(donatur.tanggalDaftar || formatTimestamp_(new Date()));
 
   return sendWaGroupViaRechat_(config.adminWaGroupId, msg, config);
 }
@@ -4885,34 +5349,36 @@ function sendAdminGroupNotifForPayment_(createdRows, config, meta) {
   const totalRp = meta && meta.totalRp ? meta.totalRp : first.nominalTransfer;
   const totalDonasiUmum = meta && meta.totalDonasiUmum ? meta.totalDonasiUmum : 0;
   const totalKomitmen = Math.max(0, totalRp - totalDonasiUmum);
+  const rincianKomitmen =
+    !isInsidentil && totalDonasiUmum > 0
+      ? ' (Tetap: ' + formatRupiahServer_(totalKomitmen) + ', Umum: ' + formatRupiahServer_(totalDonasiUmum) + ')'
+      : '';
 
-  const lines = [
-    '*[DAIKITA] Konfirmasi Penyaluran Donasi Baru*',
-    '',
-    '• Jenis Donatur: *' + (isInsidentil ? 'Donatur Insidentil' : 'Donatur Tetap') + '*',
-    '• Nama Donatur: *' + (first.namaDonatur || '-') + '*',
-    '• ID Donatur: ' + (isInsidentil ? 'Insidentil' : (first.idDonatur || '-')),
-    '• No. WhatsApp: ' + (first.noWa || '-'),
-    '• Tanggal Transfer: ' + (first.tanggalTransfer || '-'),
-    '• Bulan Pencatatan: ' + bulanArr.join(', '),
-    '• Total Transfer: *' + formatRupiahServer_(totalRp) + '*'
-  ];
+  const tpl = String(config.waAdminPaymentTemplate || '').trim() || DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE;
+  const vars = {
+    '{brand}': config.appBrandName || config.namaLembaga || DEFAULT_APP_BRAND_NAME,
+    '{lembaga}': config.namaLembaga || NAMA_LEMBAGA,
+    '{program}': config.appProgramFocus || DEFAULT_APP_PROGRAM_FOCUS,
+    '{jenis_donatur}': isInsidentil ? 'Donatur Insidentil' : 'Donatur Tetap',
+    '{nama}': first.namaDonatur || '-',
+    '{id_donatur}': isInsidentil ? 'Insidentil' : (first.idDonatur || '-'),
+    '{no_wa}': first.noWa || '-',
+    '{tanggal_transfer}': first.tanggalTransfer || '-',
+    '{bulan}': bulanArr.join(', '),
+    '{nominal}': formatRupiahServer_(totalRp) + rincianKomitmen,
+    '{bank_tujuan}': first.bankTujuan || '-',
+    '{link_bukti}': first.linkBuktiDrive ? first.linkBuktiDrive : 'Tanpa lampiran',
+    '{keterangan}': first.keterangan || '-',
+    '{diinput_oleh}': first.diinputOleh || 'Donatur (Mandiri)',
+    '{link_admin}': APP_ADMIN_URL
+  };
+  let msg = tpl;
+  Object.keys(vars).forEach(function (k) {
+    msg = msg.split(k).join(vars[k]);
+  });
+  msg = msg.replace(/\n{3,}/g, '\n\n').trim();
 
-  if (!isInsidentil && totalDonasiUmum > 0) {
-    lines.push('  ↳ Komitmen Tetap: ' + formatRupiahServer_(totalKomitmen));
-    lines.push('  ↳ Donasi Umum (Kelebihan): ' + formatRupiahServer_(totalDonasiUmum));
-  }
-
-  lines.push('• Rekening Tujuan: ' + (first.bankTujuan || '-'));
-  lines.push('• Bukti Transfer: ' + (first.linkBuktiDrive ? first.linkBuktiDrive : 'Tanpa lampiran'));
-  if (first.keterangan) {
-    lines.push('• Keterangan: ' + first.keterangan);
-  }
-  lines.push('• Diinput Oleh: ' + (first.diinputOleh || 'Donatur (Mandiri)'));
-  lines.push('');
-  lines.push('Verifikasi di panel admin: ' + APP_ADMIN_URL);
-
-  return sendWaGroupViaRechat_(config.adminWaGroupId, lines.join('\n'), config);
+  return sendWaGroupViaRechat_(config.adminWaGroupId, msg, config);
 }
 
 function sendEmailViaAlias_(recipientEmail, subject, plainBody, config, qrisImageUrl) {
@@ -4946,6 +5412,12 @@ function sendEmailViaAlias_(recipientEmail, subject, plainBody, config, qrisImag
         '</div>';
     }
 
+    const rawFooter = String(config.emailFooterNote || DEFAULT_EMAIL_FOOTER_NOTE).trim();
+    const resolvedFooter = rawFooter
+      .split('{lembaga}').join(config.namaLembaga || NAMA_LEMBAGA)
+      .split('{brand}').join(config.appBrandName || config.namaLembaga || DEFAULT_APP_BRAND_NAME)
+      .split('{program}').join(config.appProgramFocus || DEFAULT_APP_PROGRAM_FOCUS);
+
     const htmlBody =
       '<div style="font-family:Montserrat,Arial,sans-serif;background:#f0fdf9;padding:24px;color:#0f172a;">' +
       '<div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:18px;border:1px solid #d1fae5;overflow:hidden;">' +
@@ -4957,7 +5429,7 @@ function sendEmailViaAlias_(recipientEmail, subject, plainBody, config, qrisImag
       safeHtmlParagraphs +
       '</p>' + qrisBlock + '</div>' +
       '<div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">' +
-      'Email ini dikirim otomatis oleh sistem ' + escapeHtmlServer_(config.namaLembaga || NAMA_LEMBAGA) +
+      escapeHtmlServer_(resolvedFooter) +
       '</div></div></div>';
 
     const mailOptions = {

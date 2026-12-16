@@ -34,12 +34,17 @@ import {
   UpdateDonaturMandiriPayload,
 } from '../types';
 import {
+  DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+  DEFAULT_PUBLIC_DAFTAR_TITLE,
+} from '../config';
+import {
   formatRupiah,
   formatRupiahInput,
   formatWADisplay,
   getDriveThumbnailFallback,
   normalizeDriveImageUrl,
   parseRupiahInput,
+  renderAppTextTemplate,
   sanitizeExternalUrl,
   validateAndNormalizeWA,
 } from '../utils/formatters';
@@ -624,14 +629,19 @@ export const PublicPendaftaran: React.FC<PublicPendaftaranProps> = ({
           <section className={mainColClass}>
             <div className="space-y-2">
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                {config.namaLembaga}
+                {config.appBrandName || config.namaLembaga}
               </p>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 safe-wrap">
-                Pendaftaran Donatur Tetap Dakwah Pelosok
+                {renderAppTextTemplate(
+                  config.publicDaftarTitle || DEFAULT_PUBLIC_DAFTAR_TITLE,
+                  config
+                )}
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
-                {config.tagline} Masukkan nomor WhatsApp aktif Anda terlebih dahulu untuk memulai
-                pendaftaran atau mengecek data kepesertaan Anda.
+                {renderAppTextTemplate(
+                  config.publicDaftarSubtitle || DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
+                  config
+                )}
               </p>
             </div>
 

@@ -9,6 +9,7 @@ export type AdminTabKey =
   | 'grup_wa'
   | 'broadcast'
   | 'riwayat_notifikasi'
+  | 'teks_notifikasi'
   | 'akses_admin';
 
 export type TabKey = AdminTabKey | 'pendaftaran';
@@ -117,10 +118,34 @@ export interface SaveReportSettingsPayload {
   autoReportConfig?: AutoReportScheduleConfig;
 }
 
+export interface AutoReportHealth {
+  triggerInstalled: boolean;
+  recurringTriggerActive: boolean;
+  dedicatedReportTriggerActive: boolean;
+  triggerCount: number;
+  hasWaApiKey: boolean;
+  hasDestination: boolean;
+  effectiveDestinationLabel: string;
+  serverTimeWib: string;
+  todayIso: string;
+  alreadySentToday: boolean;
+  triggerError?: string;
+}
+
 export interface LembagaConfig {
   namaLembaga: string;
+  appBrandName?: string;
+  appProgramFocus?: string;
   tagline: string;
   logoUrl: string;
+  faviconUrl?: string;
+  browserTitleFormat?: string;
+  publicDaftarTitle?: string;
+  publicDaftarSubtitle?: string;
+  publicBayarTitle?: string;
+  publicBayarSubtitle?: string;
+  adminLoginTitle?: string;
+  adminLoginSubtitle?: string;
   qrisUrl: string;
   qrisMerchantName: string;
   showQris: boolean;
@@ -142,6 +167,10 @@ export interface LembagaConfig {
   waReminderTemplates: string[];
   /** Template WA Khusus Ajakan Donatur Baru (dapat ditambah & dirotasi) */
   waInviteTemplates: string[];
+  /** Template WA Notifikasi Grup Admin saat donatur baru daftar */
+  waAdminRegisterTemplate?: string;
+  /** Template WA Notifikasi Grup Admin saat konfirmasi pembayaran masuk */
+  waAdminPaymentTemplate?: string;
   /** Pengaturan Grup WhatsApp Donatur */
   showWaGroupPublic: boolean;
   waGroupName: string;
@@ -159,6 +188,7 @@ export interface LembagaConfig {
   enableEmailNotif: boolean;
   emailSenderAlias: string;
   emailSenderName: string;
+  emailFooterNote?: string;
   /** 1 Template Email khusus Notifikasi Awal Daftar */
   emailTemplateDaftar: EmailTemplateItem;
   /** 1 Template Email khusus Pengingat / Reminder Bulanan */
@@ -167,6 +197,43 @@ export interface LembagaConfig {
   emailTemplates: EmailTemplateItem[];
   /** Pengaturan Template Rekap Dashboard, Daftar Tujuan, & Jadwal Otomatis (mis. 21:00) */
   reportTemplates?: ReportTemplatesMap;
+  reportTargets?: ReportTargetOption[];
+  autoReportConfig?: AutoReportScheduleConfig;
+  /** Diagnostik status trigger & kesiapan notifikasi otomatis harian dari Apps Script */
+  autoReportHealth?: AutoReportHealth;
+}
+
+export interface SaveAppTextsAndNotifPayload {
+  faviconUrl?: string;
+  appBrandName?: string;
+  appProgramFocus?: string;
+  namaLembaga?: string;
+  tagline?: string;
+  browserTitleFormat?: string;
+  publicDaftarTitle?: string;
+  publicDaftarSubtitle?: string;
+  publicBayarTitle?: string;
+  publicBayarSubtitle?: string;
+  adminLoginTitle?: string;
+  adminLoginSubtitle?: string;
+  catatanPembayaran?: string;
+  callCenterLabel?: string;
+  enableWaNotif?: boolean;
+  enableAdminWaGroupNotif?: boolean;
+  waFollowupDelaySec?: number;
+  waTemplates?: string[];
+  waFollowupTemplates?: string[];
+  waReminderTemplates?: string[];
+  waInviteTemplates?: string[];
+  waManualConfirmTemplate?: string;
+  waAdminRegisterTemplate?: string;
+  waAdminPaymentTemplate?: string;
+  enableEmailNotif?: boolean;
+  emailSenderName?: string;
+  emailFooterNote?: string;
+  emailTemplateDaftar?: EmailTemplateItem;
+  emailTemplateReminder?: EmailTemplateItem;
+  reportTemplates?: Partial<ReportTemplatesMap>;
   reportTargets?: ReportTargetOption[];
   autoReportConfig?: AutoReportScheduleConfig;
 }

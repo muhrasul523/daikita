@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ExternalLink, Headphones, MessageCircle, Moon, ReceiptText, Sun, UserPlus } from 'lucide-react';
-import { APP_BRAND_NAME } from '../config';
+import { APP_BRAND_NAME, APP_PROGRAM_FOCUS } from '../config';
 import {
   Donatur,
   DonorLookupResult,
@@ -153,7 +153,7 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
             )}
             <div className="min-w-0">
               <p className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
-                {config.namaLembaga || APP_BRAND_NAME}
+                {config.appBrandName || config.namaLembaga || APP_BRAND_NAME}
               </p>
               <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {config.tagline}
@@ -242,7 +242,7 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
         const ccLabel = (config.callCenterLabel || 'Call Center Admin DAIKITA').trim();
         const ccHref = buildWaMeUrl(
           ccWa,
-          `Assalamu'alaikum Admin ${config.namaLembaga || APP_BRAND_NAME}, saya ingin bertanya terkait program Donatur Tetap Dakwah Pelosok.`
+          `Assalamu'alaikum Admin ${config.namaLembaga || config.appBrandName || APP_BRAND_NAME}, saya ingin bertanya terkait program Donatur Tetap ${config.appProgramFocus || APP_PROGRAM_FOCUS}.`
         );
         return (
           <section className="w-full max-w-6xl mx-auto px-3 sm:px-6 mt-2 mb-6">
@@ -282,7 +282,7 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
       <footer className="mt-auto border-t border-slate-200/70 dark:border-slate-800 bg-white/45 dark:bg-slate-950/45">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 text-center text-xs text-slate-500 dark:text-slate-400 safe-wrap">
           <strong className="text-slate-700 dark:text-slate-200">
-            {config.namaLembaga || APP_BRAND_NAME}
+            {config.appBrandName || config.namaLembaga || APP_BRAND_NAME}
           </strong>{' '}
           · {config.tagline}
         </div>

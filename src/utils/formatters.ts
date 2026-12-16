@@ -1,7 +1,10 @@
 import {
+  APP_ADMIN_URL,
   APP_BAYAR_URL,
   APP_BRAND_NAME,
+  APP_PROGRAM_FOCUS,
   APP_PUBLIC_URL,
+  APP_TAGLINE,
   DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE,
   DEFAULT_WA_REMINDER_TEMPLATES,
 } from '../config';
@@ -411,13 +414,44 @@ export function getSapaanByGender(raw?: string): string {
 }
 
 /**
+ * Render teks antarmuka aplikasi / judul tab browser dengan placeholder {brand}, {program}, {lembaga}, {tagline}, {halaman}, dll.
+ */
+export function renderAppTextTemplate(
+  templateStr: string | undefined,
+  config: Partial<LembagaConfig>,
+  extraVars?: Record<string, string>
+): string {
+  const brand = (config.appBrandName || config.namaLembaga || APP_BRAND_NAME).trim();
+  const lembaga = (config.namaLembaga || brand).trim();
+  const program = (config.appProgramFocus || APP_PROGRAM_FOCUS).trim();
+  const tagline = (config.tagline || APP_TAGLINE).trim();
+
+  const vars: Record<string, string> = {
+    '{brand}': brand,
+    '{lembaga}': lembaga,
+    '{program}': program,
+    '{tagline}': tagline,
+    '{link_daftar}': APP_PUBLIC_URL,
+    '{link_konfirmasi}': APP_BAYAR_URL,
+    '{link_admin}': APP_ADMIN_URL,
+    ...(extraVars || {}),
+  };
+
+  let out = String(templateStr || '');
+  Object.keys(vars).forEach((token) => {
+    out = out.split(token).join(vars[token]);
+  });
+  return out.replace(/\s{2,}/g, ' ').trim();
+}
+
+/**
  * Render template pesan WA / Email dengan seluruh variabel donatur & konfigurasi
  */
 export function renderMessageTemplate(
   templateStr: string,
   donatur: Partial<Donatur>,
   config: LembagaConfig,
-  options?: { bulanTagihan?: string; includeGroupLink?: boolean }
+  options?: { bulanTagihan?: string; includeGroupLink?: boolean; extraVars?: Record<string, string> }
 ): string {
   const jk = normalizeJenisKelamin(donatur.jenisKelamin);
   const sapaan = getSapaanByGender(jk);
@@ -439,13 +473,18 @@ export function renderMessageTemplate(
 
   const linkGrupSection =
     shouldIncludeGroup && groupLink
-      ? `\nSilakan bergabung ke *Grup WhatsApp ${groupName}* melalui tautan berikut:\n${groupLink}\n`
+      ? `\nGabung *Grup WA ${groupName}*:\n${groupLink}\n`
       : '';
 
   const qrisNote =
     config.showQris && config.qrisUrl
-      ? 'Pembayaran juga dapat melalui QRIS resmi terlampir atau di web konfirmasi.'
+      ? 'QRIS resmi juga tersedia di web konfirmasi.'
       : '';
+
+  const brand = (config.appBrandName || config.namaLembaga || APP_BRAND_NAME).trim();
+  const lembaga = sanitizeLegacyBrandText(config.namaLembaga || brand);
+  const program = (config.appProgramFocus || APP_PROGRAM_FOCUS).trim();
+  const tagline = (config.tagline || APP_TAGLINE).trim();
 
   const vars: Record<string, string> = {
     '{nama}': donatur.namaLengkap || 'Sahabat Kebaikan',
@@ -453,19 +492,26 @@ export function renderMessageTemplate(
     '{jenis_kelamin}': jk || '-',
     '{id_donatur}': donatur.idDonatur || '-',
     '{no_wa}': donatur.noWa || '-',
+    '{email}': donatur.email || '-',
     '{domisili}': domisiliLabel,
     '{nominal}': formatRupiah(donatur.nominalKomitmen || 0),
     '{tgl_pengingat}': String(donatur.tglJatuhTempo || config.defaultTglPengingat || 5),
-    '{perantara}': '-',
-    '{lembaga}': sanitizeLegacyBrandText(config.namaLembaga || APP_BRAND_NAME),
+    '{minat_grup}': normalizeMinatGrup(donatur.minatGrupWa),
+    '{perantara}': donatur.namaPerantara || '-',
+    '{brand}': brand,
+    '{program}': program,
+    '{tagline}': tagline,
+    '{lembaga}': lembaga,
     '{rekening}': formatRekeningLines(config.infoRekening),
     '{link_daftar}': APP_PUBLIC_URL,
     '{link_konfirmasi}': portalUrl,
+    '{link_admin}': APP_ADMIN_URL,
     '{bulan}': bulanLabel,
     '{link_grup}': groupLink || '-',
     '{nama_grup}': groupName,
     '{link_grup_section}': linkGrupSection,
     '{qris_note}': qrisNote,
+    ...(options?.extraVars || {}),
   };
 
   let out = String(templateStr || '');
@@ -641,6 +687,8 @@ export function renderManualConfirmWaMessage(
     (config.waManualConfirmTemplate || '').trim() ||
     DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE;
 
+  const brand = (config.appBrandName || config.namaLembaga || APP_BRAND_NAME).trim();
+  const program = (config.appProgramFocus || APP_PROGRAM_FOCUS).trim();
   const vars: Record<string, string> = {
     '{nama}': params.nama || 'Donatur',
     '{id_donatur}': params.idDonatur || '-',
@@ -650,7 +698,9 @@ export function renderManualConfirmWaMessage(
     '{nominal}': params.nominal && params.nominal > 0 ? formatRupiah(params.nominal) : 'Rp -',
     '{keterangan}': (params.keterangan || '').trim() || '-',
     '{link_bukti}': (params.linkBukti || '').trim() || 'Akan dilampirkan langsung di chat WA ini',
-    '{lembaga}': sanitizeLegacyBrandText(config.namaLembaga || APP_BRAND_NAME),
+    '{brand}': brand,
+    '{program}': program,
+    '{lembaga}': sanitizeLegacyBrandText(config.namaLembaga || brand),
   };
 
   let out = baseTemplate;

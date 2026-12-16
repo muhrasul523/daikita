@@ -9,13 +9,19 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
-import { APP_BRAND_NAME, DEFAULT_ADMIN_AKSES } from '../config';
+import {
+  APP_BRAND_NAME,
+  DEFAULT_ADMIN_AKSES,
+  DEFAULT_ADMIN_LOGIN_SUBTITLE,
+  DEFAULT_ADMIN_LOGIN_TITLE,
+} from '../config';
 import { LembagaConfig, ThemeMode } from '../types';
 import {
   formatWADisplay,
   getDriveThumbnailFallback,
   hasSuspiciousAuthInput,
   normalizeDriveImageUrl,
+  renderAppTextTemplate,
   validateAndNormalizeWA,
 } from '../utils/formatters';
 
@@ -98,10 +104,10 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
             )}
             <div className="min-w-0">
               <p className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
-                {config.namaLembaga || APP_BRAND_NAME} · Portal Pengurus
+                {config.appBrandName || config.namaLembaga || APP_BRAND_NAME} · Portal Pengurus
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Masuk Admin
+                {renderAppTextTemplate(config.adminLoginTitle || DEFAULT_ADMIN_LOGIN_TITLE, config)}
               </p>
             </div>
           </div>
@@ -138,11 +144,13 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
               <ShieldCheck className="h-7 w-7" />
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
-              Masuk Admin
+              {renderAppTextTemplate(config.adminLoginTitle || DEFAULT_ADMIN_LOGIN_TITLE, config)}
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
-              Masukkan nomor HP / WhatsApp yang telah didaftarkan sebagai pengelola{' '}
-              <strong>{config.namaLembaga}</strong>.
+              {renderAppTextTemplate(
+                config.adminLoginSubtitle || DEFAULT_ADMIN_LOGIN_SUBTITLE,
+                config
+              )}
             </p>
           </div>
 

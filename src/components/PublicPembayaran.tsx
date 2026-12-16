@@ -28,7 +28,12 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { PROGRAM_START_YM, TRANSFER_MIN_DATE } from '../config';
+import {
+  DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+  DEFAULT_PUBLIC_BAYAR_TITLE,
+  PROGRAM_START_YM,
+  TRANSFER_MIN_DATE,
+} from '../config';
 import {
   Donatur,
   DonorLookupResult,
@@ -54,6 +59,7 @@ import {
   normalizeWA,
   parseRupiahInput,
   previewAutoRenameFile,
+  renderAppTextTemplate,
   sanitizeExternalUrl,
   validateAndNormalizeWA,
 } from '../utils/formatters';
@@ -672,15 +678,19 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
         <section className={mainColClass}>
           <div className="space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-              Portal Penyaluran Donasi · {config.namaLembaga}
+              Portal Penyaluran Donasi · {config.appBrandName || config.namaLembaga}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 safe-wrap">
-              Konfirmasi Penyaluran Donasi
+              {renderAppTextTemplate(
+                config.publicBayarTitle || DEFAULT_PUBLIC_BAYAR_TITLE,
+                config
+              )}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
-              Masukkan nomor WhatsApp yang terdaftar untuk mengunggah bukti transfer, melihat status
-              verifikasi, dan memantau rekap donasi per bulan
-              {showGroupUi ? ', serta bergabung ke Grup WhatsApp donatur' : ''}.
+              {renderAppTextTemplate(
+                config.publicBayarSubtitle || DEFAULT_PUBLIC_BAYAR_SUBTITLE,
+                config
+              )}
             </p>
           </div>
 

@@ -1940,7 +1940,11 @@ export default function App() {
           )}
 
           {activeTab === 'mutasi' && (
-            <TabMutasi transaksiList={data.transaksi} isLoading={isLoadingAdmin} />
+            <TabMutasi
+              transaksiList={data.transaksi}
+              isLoading={isLoadingAdmin}
+              onNotify={notify}
+            />
           )}
 
           {activeTab === 'dashboard' && (

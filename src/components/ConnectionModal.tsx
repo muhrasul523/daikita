@@ -390,7 +390,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const processed = await processBrandingImage(file, 1024);
+      const processed = await processBrandingImage(file, 1400);
       setQrisPendingUpload({
         base64: processed.base64,
         mimeType: processed.mimeType,
@@ -1147,8 +1147,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   </span>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                  <div className="h-24 w-24 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+                <div className="flex flex-col sm:flex-row items-start gap-4">
+                  <div
+                    className={`rounded-2xl border border-slate-200 dark:border-slate-700 bg-white flex items-center justify-center shrink-0 overflow-hidden ${
+                      activeQrisPreview ? 'p-2 max-w-[180px]' : 'h-24 w-24 p-1.5'
+                    }`}
+                  >
                     {activeQrisPreview ? (
                       <img
                         src={activeQrisPreview}
@@ -1159,7 +1163,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                           const fb = getDriveThumbnailFallback(qrisUrl);
                           if (fb && target.src !== fb) target.src = fb;
                         }}
-                        className="max-h-full max-w-full object-contain"
+                        className="w-auto max-w-full max-h-56 h-auto rounded-lg block"
                       />
                     ) : (
                       <span className="text-[11px] text-slate-400 text-center">Belum ada QRIS</span>

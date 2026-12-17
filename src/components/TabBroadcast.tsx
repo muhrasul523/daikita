@@ -2981,7 +2981,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                         const fb = getDriveThumbnailFallback(config.qrisUrl);
                         if (fb && qrisPreviewSrc !== fb) setQrisPreviewSrc(fb);
                       }}
-                      className="h-10 w-10 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0"
+                      className="h-14 w-auto max-w-[96px] rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0"
                     />
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
                       QRIS ikut terkirim bersama pesan (khusus broadcast otomatis).

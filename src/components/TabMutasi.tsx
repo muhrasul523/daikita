@@ -8,6 +8,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   Eye,
   ReceiptText,
@@ -29,12 +30,14 @@ import {
   getCurrentYearMonth,
   sanitizeExternalUrl,
 } from '../utils/formatters';
+import { buildCsvDateSlug, downloadCsvFile } from '../utils/csvExport';
 import { PaginationBar, slicePaginated } from './PaginationBar';
 import { SearchableOption, SearchableSelect } from './SearchableSelect';
 
 interface TabMutasiProps {
   transaksiList: TransaksiDonasi[];
   isLoading: boolean;
+  onNotify?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
 type MutasiSortField =
@@ -72,7 +75,7 @@ const MUTASI_SORT_OPTIONS: SearchableOption[] = [
   { value: 'statusVerifikasi', label: 'Urut: Status Verifikasi', keywords: 'status verifikasi' },
 ];
 
-export const TabMutasi: React.FC<TabMutasiProps> = ({ transaksiList, isLoading }) => {
+export const TabMutasi: React.FC<TabMutasiProps> = ({ transaksiList, isLoading, onNotify }) => {
   const [periodMode, setPeriodMode] = useState<'semua' | 'bulan'>('semua');
   const [mutasiMonth, setMutasiMonth] = useState(getCurrentYearMonth());
   const [statusVerifFilter, setStatusVerifFilter] = useState<'Semua' | StatusVerifikasi>('Semua');
@@ -256,16 +259,100 @@ export const TabMutasi: React.FC<TabMutasiProps> = ({ transaksiList, isLoading }
     );
   };
 
+  const handleExportCsv = () => {
+    if (filteredMutasi.length === 0) {
+      onNotify?.('info', 'Tidak ada data mutasi untuk diekspor', 'Sesuaikan filter terlebih dahulu.');
+      return;
+    }
+
+    const headers = [
+      'No',
+      'ID Transaksi',
+      'Waktu Input',
+      'Tanggal Transfer',
+      'Periode Bulan',
+      'Jenis Donatur',
+      'ID Donatur',
+      'Nama Donatur',
+      'No WA',
+      'Komitmen (Rp)',
+      'Donasi Umum (Rp)',
+      'Total Masuk (Rp)',
+      'Bank Tujuan',
+      'Status Verifikasi',
+      'Status Penyaluran',
+      'Diinput Oleh',
+      'Keterangan',
+      'Link Bukti',
+    ];
+
+    const rows = filteredMutasi.map((trx, index) => {
+      const isUmum = trx.jenisDonatur === 'Umum' || trx.idDonatur === 'UMUM';
+      const extraRp = isUmum ? 0 : Math.max(0, trx.donasiLainnya || 0);
+      const komitmenRp = isUmum
+        ? 0
+        : trx.nominalKomitmen > 0
+        ? trx.nominalKomitmen
+        : Math.max(0, trx.nominalTransfer - extraRp);
+      const safeWa =
+        trx.noWa && trx.noWa !== '-' ? formatWADisplay(trx.noWa).replace(/^\+/, '') : '';
+      const externalUrl = sanitizeExternalUrl(trx.linkBuktiDrive);
+
+      return [
+        index + 1,
+        trx.idTransaksi,
+        trx.waktuInput || '',
+        trx.tanggalTransfer || '',
+        trx.bulanTagihan || '',
+        isUmum ? 'Donatur Insidentil' : 'Donatur Tetap',
+        isUmum ? 'UMUM' : trx.idDonatur || '',
+        trx.namaDonatur,
+        safeWa,
+        komitmenRp,
+        isUmum ? 0 : extraRp,
+        trx.nominalTransfer || 0,
+        trx.bankTujuan || '',
+        trx.statusVerifikasi,
+        trx.statusPenyaluran || '',
+        trx.diinputOleh || 'Donatur (Mandiri)',
+        trx.keterangan || '',
+        externalUrl || '',
+      ];
+    });
+
+    const scopeSlug = periodMode === 'bulan' ? mutasiMonth : 'semua-periode';
+    const filename = `mutasi-dana-${scopeSlug}-${buildCsvDateSlug()}.csv`;
+    downloadCsvFile(filename, headers, rows);
+    onNotify?.(
+      'success',
+      'Export CSV Mutasi Berhasil',
+      `${filteredMutasi.length} data mutasi dana berhasil diunduh (${filename}).`
+    );
+  };
+
   return (
     <div className="space-y-6">
-      <div className="min-w-0">
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-          Mutasi Dana Masuk
-        </h1>
-        <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 safe-wrap">
-          Daftar seluruh dana masuk dari donatur tetap, donasi umum (kelebihan komitmen), dan
-          donatur insidentil dengan filter periode bulan atau keseluruhan.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Mutasi Dana Masuk
+          </h1>
+          <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 safe-wrap">
+            Daftar seluruh dana masuk dari donatur tetap, donasi umum (kelebihan komitmen), dan
+            donatur insidentil dengan filter periode bulan atau keseluruhan.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={isLoading || filteredMutasi.length === 0}
+          onClick={handleExportCsv}
+          className="inline-flex items-center justify-center gap-2 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          title="Unduh data mutasi sesuai filter aktif dalam format CSV"
+        >
+          <Download className="h-4 w-4 shrink-0" />
+          <span className="tabular-nums">Export CSV ({filteredMutasi.length})</span>
+        </button>
       </div>
 
       {/* 4 Summary Cards Berdasarkan Filter Aktif */}

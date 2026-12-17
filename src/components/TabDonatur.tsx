@@ -9,6 +9,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Download,
   History,
   MessageCircle,
   PauseCircle,
@@ -39,6 +40,7 @@ import {
   normalizeStatusGrup,
   normalizeWA,
 } from '../utils/formatters';
+import { buildCsvDateSlug, downloadCsvFile } from '../utils/csvExport';
 import { DonorHistorySection } from './DonorHistorySection';
 import { PaginationBar, slicePaginated } from './PaginationBar';
 import { SearchableOption, SearchableSelect } from './SearchableSelect';
@@ -446,6 +448,77 @@ export const TabDonatur: React.FC<TabDonaturProps> = ({
     setUpdatingId(null);
   };
 
+  const handleExportCsv = () => {
+    if (filteredAndSortedDonors.length === 0) {
+      onNotify('info', 'Tidak ada data untuk diekspor', 'Sesuaikan filter terlebih dahulu.');
+      return;
+    }
+
+    const headers = [
+      'No',
+      'ID Donatur',
+      'Tanggal Daftar',
+      'Nama Lengkap',
+      'Jenis Kelamin',
+      'No WA',
+      'Email',
+      'Domisili (Kab/Kota)',
+      'Provinsi',
+      'Pulau',
+      'Nominal Komitmen (Rp)',
+      'Tgl Pengingat',
+      'Metode Daftar',
+      'Perantara',
+      'Status Keaktifan',
+      'Minat Grup WA',
+      'Status Grup WA',
+      'Periode Status',
+      'Status Bayar Bulan Ini',
+      'Total Valid Bulan Ini (Rp)',
+      'Donasi Umum Bulan Ini (Rp)',
+      'Pending Bulan Ini (Rp)',
+    ];
+
+    const rows = filteredAndSortedDonors.map((row, index) => {
+      const { donatur, statusBulan, totalValidBulanIni, totalLainnyaBulanIni, totalPendingBulanIni } =
+        row;
+      const wilayah = resolveDonorWilayah(donatur);
+      const safeWa = donatur.noWa ? formatWADisplay(donatur.noWa).replace(/^\+/, '') : '';
+      return [
+        index + 1,
+        donatur.idDonatur,
+        donatur.tanggalDaftar || '',
+        donatur.namaLengkap,
+        donatur.jenisKelamin || '',
+        safeWa,
+        donatur.email || '',
+        wilayah.kab || '',
+        wilayah.provinsi || '',
+        wilayah.pulau || '',
+        donatur.nominalKomitmen || 0,
+        donatur.tglJatuhTempo || '',
+        donatur.metodeDaftar || '',
+        donatur.namaPerantara || '',
+        donatur.statusAktif,
+        normalizeMinatGrup(donatur.minatGrupWa),
+        normalizeStatusGrup(donatur.statusGrupWa),
+        donorMonth,
+        statusBulan,
+        totalValidBulanIni,
+        totalLainnyaBulanIni,
+        totalPendingBulanIni,
+      ];
+    });
+
+    const filename = `data-donatur-${donorMonth}-${buildCsvDateSlug()}.csv`;
+    downloadCsvFile(filename, headers, rows);
+    onNotify(
+      'success',
+      'Export CSV Donatur Berhasil',
+      `${filteredAndSortedDonors.length} data donatur berhasil diunduh (${filename}).`
+    );
+  };
+
   if (showAddForm) {
     return (
       <div className="space-y-4">
@@ -488,14 +561,27 @@ export const TabDonatur: React.FC<TabDonaturProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowAddForm(true)}
-          className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <UserPlus className="h-4 w-4 shrink-0" />
-          <span>Daftarkan Donatur Baru</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={isLoading || filteredAndSortedDonors.length === 0}
+            onClick={handleExportCsv}
+            className="inline-flex items-center justify-center gap-2 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Unduh daftar donatur sesuai filter aktif dalam format CSV"
+          >
+            <Download className="h-4 w-4 shrink-0" />
+            <span className="tabular-nums">Export CSV ({filteredAndSortedDonors.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAddForm(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <UserPlus className="h-4 w-4 shrink-0" />
+            <span>Daftarkan Donatur Baru</span>
+          </button>
+        </div>
       </div>
 
       {/* Ringkasan Filter Aktif */}

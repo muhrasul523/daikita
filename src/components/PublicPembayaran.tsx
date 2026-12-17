@@ -652,7 +652,8 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
             <button
               type="button"
               onClick={() => setShowQrisZoom(true)}
-              className="w-full rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white p-3 flex items-center justify-center hover:border-emerald-400 transition-colors cursor-pointer"
+              className="w-full rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white p-2 sm:p-3 flex items-center justify-center overflow-hidden hover:border-emerald-400 transition-colors cursor-pointer"
+              title="Ketuk untuk memperbesar QRIS"
             >
               <img
                 src={qrisImgSrc}
@@ -662,7 +663,7 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
                   const fb = getDriveThumbnailFallback(config.qrisUrl);
                   if (fb && qrisImgSrc !== fb) setQrisImgSrc(fb);
                 }}
-                className="max-h-52 w-auto rounded-xl object-contain"
+                className="w-auto max-w-full h-auto rounded-xl block"
               />
             </button>
           </div>
@@ -1721,10 +1722,10 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
           onClick={() => setShowQrisZoom(false)}
         >
           <div
-            className="glass-surface w-full max-w-md rounded-3xl overflow-hidden"
+            className="glass-surface w-auto max-w-[92vw] sm:max-w-3xl max-h-[92vh] flex flex-col rounded-3xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200/70 dark:border-slate-700/70">
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200/70 dark:border-slate-700/70 shrink-0">
               <div className="min-w-0">
                 <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                   QRIS {config.qrisMerchantName || config.namaLembaga}
@@ -1736,18 +1737,18 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
               <button
                 type="button"
                 onClick={() => setShowQrisZoom(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 aria-label="Tutup QRIS"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="p-6 bg-white flex items-center justify-center">
+            <div className="p-4 sm:p-5 bg-white flex items-center justify-center overflow-auto">
               <img
                 src={qrisImgSrc}
                 alt="QRIS Pembayaran"
                 referrerPolicy="no-referrer"
-                className="max-h-[65vh] w-auto object-contain rounded-xl"
+                className="w-auto max-w-full max-h-[78vh] h-auto rounded-xl block"
               />
             </div>
           </div>

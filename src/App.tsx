@@ -272,6 +272,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [waDevices, setWaDevices] = useState<WAGateDevice[]>([]);
   const [waDevicesMeta, setWaDevicesMeta] = useState<WAGateDevicesMeta | null>(null);
+  const [waDevicesError, setWaDevicesError] = useState<string | null>(null);
   const [isLoadingWaDevices, setIsLoadingWaDevices] = useState<boolean>(false);
 
   const isSuperAdmin = adminSession?.admin.role === 'Super Admin';
@@ -506,24 +507,54 @@ export default function App() {
     [notify]
   );
 
-  const refreshWaDevices = useCallback(async () => {
-    if (!adminToken || !gasUrl.trim()) {
-      setWaDevices([]);
-      setWaDevicesMeta(null);
-      return;
-    }
-    setIsLoadingWaDevices(true);
-    const res = await fetchWAGateDevices(gasUrl, adminToken);
-    setIsLoadingWaDevices(false);
-    if (res.code === 'AUTH_REQUIRED') {
-      clearAdminSession(res.message);
-      return;
-    }
-    if (res.status === 'success' && res.data) {
-      setWaDevices(res.data.devices || []);
-      setWaDevicesMeta(res.data.meta || null);
-    }
-  }, [adminToken, gasUrl, clearAdminSession]);
+  const refreshWaDevices = useCallback(
+    async (showFeedback = false) => {
+      if (!adminToken || !gasUrl.trim()) {
+        setWaDevices([]);
+        setWaDevicesMeta(null);
+        setWaDevicesError(null);
+        return;
+      }
+      setIsLoadingWaDevices(true);
+      const res = await fetchWAGateDevices(gasUrl, adminToken);
+      setIsLoadingWaDevices(false);
+      if (res.code === 'AUTH_REQUIRED') {
+        clearAdminSession(res.message);
+        return;
+      }
+      if (res.status === 'success' && res.data) {
+        const loaded = res.data.devices || [];
+        setWaDevices(loaded);
+        setWaDevicesMeta(res.data.meta || null);
+        setWaDevicesError(null);
+        if (showFeedback) {
+          const connected = loaded.filter((d) => d.status === 'connected').length;
+          notify(
+            loaded.length > 0 ? 'success' : 'info',
+            loaded.length > 0
+              ? `${loaded.length} perangkat WA dimuat (${connected} terhubung)`
+              : 'Belum ada perangkat WA terbaca',
+            loaded.length === 0 && isSuperAdmin && res.data.meta?.diagnosticHint
+              ? res.data.meta.diagnosticHint
+              : undefined
+          );
+        }
+      } else {
+        const errMsg = res.message || 'Gagal memuat daftar perangkat WhatsApp.';
+        setWaDevicesError(errMsg);
+        if (showFeedback) {
+          notify(
+            'error',
+            'Gagal memuat perangkat WA',
+            isSuperAdmin
+              ? errMsg
+              : 'Koneksi layanan WhatsApp sedang bermasalah. Silakan coba lagi atau hubungi Super Admin.'
+          );
+        }
+      }
+    },
+    [adminToken, gasUrl, clearAdminSession, notify, isSuperAdmin]
+  );
 
   useEffect(() => {
     if (
@@ -532,10 +563,11 @@ export default function App() {
       data.config.waProvider === 'wagate' &&
       (data.config.wagateConfigured || Boolean(data.config.wagateApiToken))
     ) {
-      void refreshWaDevices();
+      void refreshWaDevices(false);
     } else if (data.config.waProvider !== 'wagate') {
       setWaDevices([]);
       setWaDevicesMeta(null);
+      setWaDevicesError(null);
     }
   }, [
     adminToken,
@@ -2148,7 +2180,14 @@ export default function App() {
               config={data.config}
               donaturList={data.donatur}
               devices={allowedWaDevices}
+              devicesError={waDevicesError}
+              isLoadingDevices={isLoadingWaDevices}
               onRefreshDevices={refreshWaDevices}
+              onGoToPerangkatWa={
+                isSuperAdmin || effectiveAllowedMenus.includes('perangkat_wa')
+                  ? () => handleSelectAdminMenu('perangkat_wa')
+                  : undefined
+              }
               onNotify={notify}
             />
           )}
@@ -2162,6 +2201,7 @@ export default function App() {
               config={data.config}
               devices={waDevices}
               devicesMeta={waDevicesMeta}
+              devicesError={waDevicesError}
               isLoadingDevices={isLoadingWaDevices}
               onRefreshDevices={refreshWaDevices}
               onConfigUpdated={handleConfigUpdatedFromWaTab}

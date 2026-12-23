@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   Image as ImageIcon,
+  Link2,
   Loader2,
   MessageCircle,
   MessageSquarePlus,
@@ -16,7 +18,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { fetchWaChats, fetchWAGateGroups, sendWaChatMessage } from '../services/api';
+import {
+  fetchWaChats,
+  fetchWAGateGroups,
+  registerWAGateWebhook,
+  sendWaChatMessage,
+} from '../services/api';
 import {
   Donatur,
   LembagaConfig,
@@ -33,7 +40,10 @@ interface TabObrolanWaProps {
   config: LembagaConfig;
   donaturList: Donatur[];
   devices: WAGateDevice[];
-  onRefreshDevices: () => Promise<void>;
+  devicesError?: string | null;
+  isLoadingDevices?: boolean;
+  onRefreshDevices: (showFeedback?: boolean) => Promise<void>;
+  onGoToPerangkatWa?: () => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -73,7 +83,10 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
   config,
   donaturList,
   devices,
+  devicesError,
+  isLoadingDevices = false,
   onRefreshDevices,
+  onGoToPerangkatWa,
   onNotify,
 }) => {
   const isWAGate = config.waProvider === 'wagate';
@@ -82,10 +95,13 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
     [devices]
   );
 
-  // Perangkat aktif yang dipilih untuk obrolan & kirim pesan
+  // Filter daftar obrolan: '' = Semua Perangkat (default agar tidak ada chat tersembunyi)
+  const [filterSessionId, setFilterSessionId] = useState<string>('');
+  // Perangkat aktif yang dipakai untuk mengirim balasan / pesan baru
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [messages, setMessages] = useState<WaChatMessage[]>([]);
   const [isLoadingChats, setIsLoadingChats] = useState(false);
+  const [isActivatingWebhook, setIsActivatingWebhook] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'donor' | 'group' | 'incoming'>('all');
@@ -110,8 +126,17 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
   const [composeTagAll, setComposeTagAll] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const triedInitialDeviceRefreshRef = useRef(false);
 
-  // Auto-select perangkat pertama yang terhubung / default
+  // Muat perangkat otomatis saat menu Obrolan WA dibuka jika daftar perangkat masih kosong
+  useEffect(() => {
+    if (isWAGate && devices.length === 0 && !isLoadingDevices && !triedInitialDeviceRefreshRef.current) {
+      triedInitialDeviceRefreshRef.current = true;
+      void onRefreshDevices(false);
+    }
+  }, [isWAGate, devices.length, isLoadingDevices, onRefreshDevices]);
+
+  // Auto-select perangkat pengirim pertama yang terhubung / default
   useEffect(() => {
     if (!isWAGate) return;
     if (selectedSessionId && devices.some((d) => d.sessionId === selectedSessionId)) return;
@@ -139,7 +164,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
       const res = await fetchWaChats(
         gasUrl,
         {
-          sessionId: isWAGate && selectedSessionId ? selectedSessionId : undefined,
+          sessionId: isWAGate && filterSessionId ? filterSessionId : undefined,
           limit: 400,
         },
         adminToken
@@ -151,12 +176,37 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
         onNotify('error', 'Gagal memuat obrolan WA', res.message);
       }
     },
-    [gasUrl, adminToken, isWAGate, selectedSessionId, onNotify]
+    [gasUrl, adminToken, isWAGate, filterSessionId, onNotify]
   );
 
   useEffect(() => {
     void loadChats(false);
   }, [loadChats]);
+
+  const handleQuickRegisterWebhook = async () => {
+    if (!isSuperAdmin || !gasUrl.trim()) return;
+    setIsActivatingWebhook(true);
+    const res = await registerWAGateWebhook(
+      gasUrl,
+      {
+        appName: config.appBrandName || 'DAIKITA — Dakwah Pelosok',
+        webhookUrl: gasUrl.trim(),
+        target: 'app',
+        isActive: true,
+      },
+      adminToken
+    );
+    setIsActivatingWebhook(false);
+    if (res.status === 'success') {
+      onNotify(
+        'success',
+        'Webhook Obrolan WA Diaktifkan!',
+        'Setiap pesan masuk WhatsApp yang baru akan tampil otomatis di Obrolan WA.'
+      );
+    } else {
+      onNotify('error', 'Gagal mengaktifkan webhook', res.message);
+    }
+  };
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -405,29 +455,39 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
             <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5">
               <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <select
-                value={selectedSessionId}
-                onChange={(e) => setSelectedSessionId(e.target.value)}
-                aria-label="Pilih Perangkat WA"
-                className="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none max-w-[190px]"
+                value={filterSessionId}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setFilterSessionId(nextVal);
+                  if (nextVal) setSelectedSessionId(nextVal);
+                }}
+                aria-label="Filter Perangkat WA"
+                className="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none max-w-[205px]"
               >
                 {devices.length === 0 ? (
-                  <option value="">Belum ada perangkat</option>
+                  <option value="">
+                    {isLoadingDevices ? 'Memuat perangkat...' : 'Belum ada perangkat'}
+                  </option>
                 ) : (
-                  devices.map((d) => (
-                    <option key={d.sessionId} value={d.sessionId}>
-                      {d.deviceName || d.sessionId}{' '}
-                      {d.status === 'connected' ? '● Aktif' : '○ Offline'}
-                    </option>
-                  ))
+                  <>
+                    <option value="">Semua Perangkat ({devices.length})</option>
+                    {devices.map((d) => (
+                      <option key={d.sessionId} value={d.sessionId}>
+                        {d.deviceName || d.sessionId}{' '}
+                        {d.status === 'connected' ? '● Aktif' : '○ Offline'}
+                      </option>
+                    ))}
+                  </>
                 )}
               </select>
               <button
                 type="button"
-                onClick={() => void onRefreshDevices()}
+                disabled={isLoadingDevices}
+                onClick={() => void onRefreshDevices(true)}
                 title="Muat ulang perangkat"
-                className="text-slate-400 hover:text-emerald-600 cursor-pointer"
+                className="text-slate-400 hover:text-emerald-600 cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw className="h-3 w-3" />
+                <RefreshCw className={`h-3 w-3 ${isLoadingDevices ? 'animate-spin' : ''}`} />
               </button>
             </div>
           )}
@@ -470,6 +530,71 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Banner Status Perangkat & Sinkronisasi Pesan Masuk */}
+      {isWAGate && (devicesError || devices.length === 0) && (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/75 dark:bg-amber-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-amber-900 dark:text-amber-200 safe-wrap">
+              {devicesError
+                ? isSuperAdmin
+                  ? `Gagal membaca perangkat WAGate: ${devicesError}`
+                  : 'Perangkat WhatsApp belum dapat dimuat saat ini. Klik Muat Ulang atau periksa di menu Perangkat WA.'
+                : isSuperAdmin
+                ? 'Belum ada perangkat WAGate yang terbaca. Pastikan Token Aplikasi di menu Perangkat WA memakai cakupan "Bebas (Semua Perangkat)".'
+                : 'Belum ada perangkat WhatsApp yang terbaca. Klik Muat Ulang atau periksa status perangkat di menu Perangkat WA.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isLoadingDevices}
+              onClick={() => void onRefreshDevices(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoadingDevices ? 'animate-spin' : ''}`} />
+              <span>Muat Ulang</span>
+            </button>
+            {onGoToPerangkatWa && (
+              <button
+                type="button"
+                onClick={onGoToPerangkatWa}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                <span>Buka Perangkat WA</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isWAGate && isSuperAdmin && devices.length > 0 && threads.length <= 1 && (
+        <div className="rounded-2xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/70 dark:bg-sky-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertCircle className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-sky-900 dark:text-sky-200 safe-wrap">
+              <strong>Info Obrolan Real-Time:</strong> Riwayat chat lama di HP tidak ditarik otomatis
+              oleh WAGate. Pesan baru yang masuk akan tampil otomatis di sini setelah{' '}
+              <strong>Webhook Obrolan WA</strong> diaktifkan.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isActivatingWebhook}
+            onClick={() => void handleQuickRegisterWebhook()}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+          >
+            {isActivatingWebhook ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Link2 className="h-3.5 w-3.5" />
+            )}
+            <span>Aktifkan Webhook Obrolan WA</span>
+          </button>
+        </div>
+      )}
 
       {/* Split-Pane Live Chat Workspace */}
       <div className="glass-surface rounded-2xl border border-slate-200/80 dark:border-slate-700/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[540px] max-h-[72vh]">
@@ -666,9 +791,9 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                             : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700 rounded-bl-sm'
                         }`}
                       >
-                        {!isOut && activeThread.isGroup && m.contactName && (
+                        {!isOut && activeThread.isGroup && (m.sentBy || m.contactName) && (
                           <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                            {m.contactName}
+                            {m.sentBy || m.contactName}
                           </p>
                         )}
                         {m.mediaUrl && (

@@ -572,6 +572,9 @@ export interface WAGateDevicesMeta {
   totalDevices: number;
   maxDevices: number;
   canCreateDevice: boolean;
+  tokenHint?: string;
+  tokenScopeType?: 'app' | 'device' | 'unknown';
+  diagnosticHint?: string;
 }
 
 export interface WAGateGroup {

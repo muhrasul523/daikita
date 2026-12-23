@@ -944,10 +944,18 @@ function getEffectiveWaApiKey_(sheetWaApiKey) {
   return String(sheetWaApiKey || '').trim();
 }
 
+function normalizeWAGateToken_(rawToken) {
+  let clean = String(rawToken || '').trim();
+  if (!clean) return '';
+  clean = clean.replace(/^Bearer\s+/i, '').trim();
+  clean = clean.replace(/^["']+|["']+$/g, '').trim();
+  return clean;
+}
+
 function getEffectiveWAGateToken_(sheetToken) {
-  const fromProp = getScriptSecret_(SECRET_PROP_WAGATE_TOKEN);
+  const fromProp = normalizeWAGateToken_(getScriptSecret_(SECRET_PROP_WAGATE_TOKEN));
   if (fromProp) return fromProp;
-  return String(sheetToken || '').trim();
+  return normalizeWAGateToken_(sheetToken);
 }
 
 function hasActiveWaCredentials_(config) {
@@ -1442,12 +1450,26 @@ function doPost(e) {
     const payload = parseRequestBody_(e);
     const action = String(payload.action || '').trim();
 
-    // Deteksi Webhook masuk dari WAGate (POST JSON dengan field event: "message.received" atau "webhook.test")
+    // Deteksi Webhook masuk dari WAGate (POST JSON dengan event message.*/webhook.test atau sessionId/deviceId)
+    const rawWebhookEvent = String((payload && payload.event) || '').trim().toLowerCase();
+    const webhookNestedData =
+      payload && payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
+        ? payload.data
+        : null;
+    const webhookSessionCandidate = String(
+      (payload && (payload.sessionId || payload.session_id || payload.deviceId || payload.device_id)) ||
+      (webhookNestedData && (webhookNestedData.sessionId || webhookNestedData.session_id || webhookNestedData.deviceId)) ||
+      ''
+    ).trim();
     if (
       !action &&
       payload &&
-      (payload.event === 'webhook.test' ||
-        (payload.event === 'message.received' && payload.sessionId))
+      (rawWebhookEvent === 'webhook.test' ||
+        rawWebhookEvent === 'message.received' ||
+        rawWebhookEvent === 'message.sent' ||
+        rawWebhookEvent === 'message.create' ||
+        rawWebhookEvent === 'messages.upsert' ||
+        (webhookSessionCandidate && (rawWebhookEvent.indexOf('message') !== -1 || payload.from || payload.sender || (webhookNestedData && (webhookNestedData.from || webhookNestedData.sender)))))
     ) {
       return jsonResponse_(handleWAGateWebhook_(payload, e));
     }
@@ -8229,7 +8251,7 @@ function generateTransaksiId_(seq, dateObj) {
 // ============================================================================
 
 function callWAGateApi_(config, method, path, bodyObj) {
-  const token = String((config && config.wagateApiToken) || '').trim();
+  const token = normalizeWAGateToken_((config && config.wagateApiToken) || '');
   if (!token) {
     return {
       ok: false,
@@ -8326,19 +8348,25 @@ function resolveWAGateSessionId_(config, overrideSessionId) {
   }
 
   const listRes = callWAGateApi_(config, 'GET', '/session/list');
-  if (listRes.ok && listRes.body && Array.isArray(listRes.body.data)) {
-    const devices = listRes.body.data;
+  if (listRes.ok && listRes.body) {
+    const extracted = extractWAGateDevicesResponse_(listRes.body);
+    const devices = extracted.rawList;
     const connected = devices.find(function (d) {
-      return d && d.status === 'connected' && isValidWAGateSessionId_(d.sessionId);
+      const sid = extractWAGateSessionIdFromItem_(d);
+      const st = normalizeWAGateDeviceStatus_(d && (d.status || d.state || d.connectionStatus));
+      return st === 'connected' && isValidWAGateSessionId_(sid);
     });
-    const picked = connected || devices.find(function (d) { return d && isValidWAGateSessionId_(d.sessionId); });
-    if (picked && picked.sessionId) {
+    const picked = connected || devices.find(function (d) {
+      return isValidWAGateSessionId_(extractWAGateSessionIdFromItem_(d));
+    });
+    const pickedSid = extractWAGateSessionIdFromItem_(picked);
+    if (pickedSid) {
       try {
-        cache.put(cacheKey, String(picked.sessionId), 60);
+        cache.put(cacheKey, pickedSid, 60);
       } catch (e) {
         // ignore
       }
-      return String(picked.sessionId);
+      return pickedSid;
     }
   }
   return '';
@@ -8624,8 +8652,19 @@ function handleSaveWaGatewaySettings_(payload, verifiedAdmin) {
     upsertSettingKey_(sheet, 'wagateBaseUrl', cleanUrl);
   }
   if (payload.wagateApiToken !== undefined) {
-    const cleanToken = String(payload.wagateApiToken || '').trim();
+    const cleanToken = normalizeWAGateToken_(payload.wagateApiToken);
     upsertSettingKey_(sheet, 'wagateApiToken', cleanToken);
+    // Sinkronkan juga ScriptProperties agar token lama tidak menimpa token baru
+    try {
+      const props = PropertiesService.getScriptProperties();
+      if (cleanToken) {
+        props.setProperty(SECRET_PROP_WAGATE_TOKEN, cleanToken);
+      } else {
+        props.deleteProperty(SECRET_PROP_WAGATE_TOKEN);
+      }
+    } catch (propErr) {
+      Logger.log('Sinkronisasi ScriptProperties WAGATE_API_TOKEN dilewati: ' + propErr);
+    }
   }
   if (payload.wagateDefaultSessionId !== undefined) {
     const cleanSess = String(payload.wagateDefaultSessionId || '').trim();
@@ -8685,6 +8724,71 @@ function saveWAGateDeviceNameEntry_(ss, sessionId, deviceName) {
   SpreadsheetApp.flush();
 }
 
+function normalizeWAGateDeviceStatus_(rawStatus) {
+  const s = String(rawStatus || '').trim().toLowerCase();
+  if (!s) return 'disconnected';
+  if (s === 'connected' || s === 'open' || s === 'ready' || s === 'online' || s === 'authenticated' || s === 'terhubung') {
+    return 'connected';
+  }
+  if (s === 'qr_ready' || s === 'qr' || s === 'scan_qr' || s === 'waiting_qr' || s.indexOf('scan qr') !== -1 || s.indexOf('qr') !== -1) {
+    return 'qr_ready';
+  }
+  if (s === 'pairing_ready' || s === 'pairing' || s.indexOf('pairing') !== -1) {
+    return 'pairing_ready';
+  }
+  if (s === 'connecting' || s === 'initializing' || s === 'starting' || s === 'menghubungkan') {
+    return 'connecting';
+  }
+  return 'disconnected';
+}
+
+function extractWAGateSessionIdFromItem_(d) {
+  if (!d || typeof d !== 'object') return '';
+  return String(d.sessionId || d.session_id || d.deviceId || d.device_id || d.id || '').trim();
+}
+
+function extractWAGateDevicesResponse_(body) {
+  if (!body || typeof body !== 'object') {
+    return { rawList: [], rawMeta: {} };
+  }
+  let rawList = [];
+  if (Array.isArray(body.data)) {
+    rawList = body.data;
+  } else if (body.data && typeof body.data === 'object') {
+    if (Array.isArray(body.data.devices)) {
+      rawList = body.data.devices;
+    } else if (Array.isArray(body.data.sessions)) {
+      rawList = body.data.sessions;
+    } else if (Array.isArray(body.data.items)) {
+      rawList = body.data.items;
+    } else if (extractWAGateSessionIdFromItem_(body.data)) {
+      rawList = [body.data];
+    }
+  } else if (Array.isArray(body.devices)) {
+    rawList = body.devices;
+  } else if (Array.isArray(body.sessions)) {
+    rawList = body.sessions;
+  } else if (Array.isArray(body.list)) {
+    rawList = body.list;
+  }
+
+  const rawMeta =
+    (body.meta && typeof body.meta === 'object' ? body.meta : null) ||
+    (body.data && typeof body.data === 'object' && body.data.meta && typeof body.data.meta === 'object' ? body.data.meta : null) ||
+    (body.data && typeof body.data === 'object' && !Array.isArray(body.data) ? body.data : null) ||
+    body;
+
+  return { rawList: rawList, rawMeta: rawMeta || {} };
+}
+
+function buildMaskedTokenHint_(token) {
+  const clean = normalizeWAGateToken_(token);
+  if (!clean) return '';
+  const prefix = clean.substring(0, 4);
+  const suffix = clean.length > 8 ? clean.slice(-4) : '';
+  return prefix + '••••' + suffix;
+}
+
 function handleWAGateListDevices_(payload, adminUser) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const config = loadConfigObject_(ss);
@@ -8694,7 +8798,8 @@ function handleWAGateListDevices_(payload, adminUser) {
   }
   const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
   const canManageDevices = isSuperAdmin || isMenuAllowedForAdmin_(adminUser, config, 'perangkat_wa');
-  const rawList = res.body && Array.isArray(res.body.data) ? res.body.data : [];
+  const extracted = extractWAGateDevicesResponse_(res.body);
+  const rawList = extracted.rawList;
   const allowedSet =
     !isSuperAdmin && adminUser && Array.isArray(adminUser.allowedWaSessions) && adminUser.allowedWaSessions.length > 0
       ? adminUser.allowedWaSessions
@@ -8703,43 +8808,76 @@ function handleWAGateListDevices_(payload, adminUser) {
 
   const devices = rawList
     .filter(function (d) {
-      if (!d || !d.sessionId) return false;
+      const sid = extractWAGateSessionIdFromItem_(d);
+      if (!sid) return false;
       // Admin yang memiliki izin menu Perangkat WA dapat memantau status seluruh perangkat WA
       if (!canManageDevices && allowedSet) {
-        return allowedSet.indexOf(String(d.sessionId)) !== -1;
+        return allowedSet.indexOf(sid) !== -1;
       }
       return true;
     })
     .map(function (d) {
-      const sid = String(d.sessionId || '');
+      const sid = extractWAGateSessionIdFromItem_(d);
       const customName = customNameMap[sid] ? String(customNameMap[sid]).trim() : '';
       const allowedForSend = isSuperAdmin || !allowedSet || allowedSet.indexOf(sid) !== -1;
+      const rawPhone = d.phoneNumber || d.phone_number || d.phone || d.number || null;
+      const rawName = d.deviceName || d.device_name || d.name || sid || '';
+      const rawWebhook = d.webhookUrl || d.webhook_url || null;
+      const rawDeviceToken = d.deviceToken || d.device_token || null;
+      const rawQr = d.qrCode || d.qr_code || d.qr || null;
+      const rawPairing = d.pairingCode || d.pairing_code || null;
       return {
         sessionId: sid,
-        deviceName: customName || String(d.deviceName || sid || ''),
-        phoneNumber: d.phoneNumber ? String(d.phoneNumber) : null,
-        status: String(d.status || 'disconnected'),
-        webhookUrl: isSuperAdmin ? (d.webhookUrl ? String(d.webhookUrl) : null) : null,
-        deviceToken: isSuperAdmin ? (d.deviceToken ? String(d.deviceToken) : null) : null,
+        deviceName: customName || String(rawName),
+        phoneNumber: rawPhone ? String(rawPhone) : null,
+        status: normalizeWAGateDeviceStatus_(d.status || d.state || d.connectionStatus),
+        webhookUrl: isSuperAdmin ? (rawWebhook ? String(rawWebhook) : null) : null,
+        deviceToken: isSuperAdmin ? (rawDeviceToken ? String(rawDeviceToken) : null) : null,
         allowedForSend: allowedForSend,
-        hasQr: Boolean(d.hasQr),
-        qrCode: d.qrCode ? String(d.qrCode) : null,
-        pairingCode: d.pairingCode ? String(d.pairingCode) : null,
-        updatedAt: d.updatedAt ? String(d.updatedAt) : undefined
+        hasQr: Boolean(d.hasQr || d.has_qr || rawQr),
+        qrCode: rawQr ? String(rawQr) : null,
+        pairingCode: rawPairing ? String(rawPairing) : null,
+        updatedAt: d.updatedAt || d.updated_at ? String(d.updatedAt || d.updated_at) : undefined
       };
     });
 
-  const rawMeta = (res.body && res.body.meta) || {};
+  const rawMeta = extracted.rawMeta || {};
+  const totalFromMeta = Number(rawMeta.totalDevices !== undefined ? rawMeta.totalDevices : rawMeta.total_devices);
+  const maxFromMeta = Number(rawMeta.maxDevices !== undefined ? rawMeta.maxDevices : rawMeta.max_devices);
+  const metaOut = {
+    totalDevices: isFinite(totalFromMeta) && totalFromMeta >= 0 ? Math.max(totalFromMeta, devices.length) : devices.length,
+    maxDevices: isFinite(maxFromMeta) && maxFromMeta > 0 ? maxFromMeta : 5,
+    canCreateDevice:
+      rawMeta.canCreateDevice !== undefined
+        ? Boolean(rawMeta.canCreateDevice)
+        : rawMeta.can_create_device !== undefined
+        ? Boolean(rawMeta.can_create_device)
+        : true
+  };
+
+  if (isSuperAdmin) {
+    const cleanTok = normalizeWAGateToken_(config.wagateApiToken);
+    metaOut.tokenHint = buildMaskedTokenHint_(cleanTok);
+    metaOut.tokenScopeType = cleanTok.indexOf('kwd_') === 0 ? 'device' : cleanTok.indexOf('kwa_') === 0 ? 'app' : 'unknown';
+    if (devices.length === 0) {
+      if (metaOut.tokenScopeType === 'device') {
+        metaOut.diagnosticHint =
+          'Token yang tersimpan bertipe Token Perangkat (kwd_...) yang hanya berlaku untuk 1 perangkat tertentu (atau perangkat tersebut sudah dihapus). Buat dan gunakan Token Aplikasi (kwa_...) dengan cakupan "Bebas / Semua Perangkat" di dashboard WAGate → menu Token Aplikasi.';
+      } else {
+        metaOut.diagnosticHint =
+          'Server WAGate mengembalikan 0 perangkat untuk token aktif (' +
+          metaOut.tokenHint +
+          '). Jika di dashboard WAGate sudah ada perangkat terdaftar, pastikan Token Aplikasi yang dipakai memiliki cakupan "Bebas (Semua Perangkat)" — bukan khusus 1 perangkat lama yang sudah dihapus — dan berasal dari akun WAGate yang sama.';
+      }
+    }
+  }
+
   return {
     status: 'success',
     message: 'Daftar perangkat WhatsApp dimuat.',
     data: {
       devices: devices,
-      meta: {
-        totalDevices: Number(rawMeta.totalDevices) || devices.length,
-        maxDevices: Number(rawMeta.maxDevices) || 5,
-        canCreateDevice: rawMeta.canCreateDevice !== undefined ? Boolean(rawMeta.canCreateDevice) : true
-      }
+      meta: metaOut
     }
   };
 }
@@ -8789,12 +8927,12 @@ function handleWAGateStartSession_(payload, adminUser) {
     return { status: 'error', message: res.message };
   }
   const d = (res.body && res.body.data) || {};
-  const resolvedSessionId = String(d.sessionId || sessionId || '');
+  const resolvedSessionId = extractWAGateSessionIdFromItem_(d) || sessionId || '';
   const customNameMap = loadWAGateDeviceNamesMap_(ss);
   const resolvedName =
     deviceName ||
     (resolvedSessionId && customNameMap[resolvedSessionId] ? String(customNameMap[resolvedSessionId]) : '') ||
-    String(d.deviceName || '');
+    String(d.deviceName || d.device_name || d.name || '');
   if (resolvedSessionId && deviceName) {
     try {
       saveWAGateDeviceNameEntry_(ss, resolvedSessionId, deviceName);
@@ -8802,19 +8940,22 @@ function handleWAGateStartSession_(payload, adminUser) {
       Logger.log('Simpan label nama perangkat WA dilewati: ' + saveErr);
     }
   }
+  const rawQr = d.qrCode || d.qr_code || d.qr || null;
+  const rawPairing = d.pairingCode || d.pairing_code || null;
+  const rawPhoneOut = d.phoneNumber || d.phone_number || d.phone || null;
   return {
     status: 'success',
     message: res.message || 'Sesi perangkat WA berhasil dimulai.',
     data: {
       sessionId: resolvedSessionId,
       deviceName: resolvedName,
-      phoneNumber: d.phoneNumber ? String(d.phoneNumber) : null,
-      status: String(d.status || 'connecting'),
+      phoneNumber: rawPhoneOut ? String(rawPhoneOut) : null,
+      status: normalizeWAGateDeviceStatus_(d.status || d.state || 'connecting'),
       webhookUrl: isSuperAdmin ? (d.webhookUrl ? String(d.webhookUrl) : null) : null,
       deviceToken: isSuperAdmin ? (d.deviceToken ? String(d.deviceToken) : null) : null,
-      hasQr: Boolean(d.qrCode || d.hasQr),
-      qrCode: d.qrCode ? String(d.qrCode) : null,
-      pairingCode: d.pairingCode ? String(d.pairingCode) : null,
+      hasQr: Boolean(rawQr || d.hasQr || d.has_qr),
+      qrCode: rawQr ? String(rawQr) : null,
+      pairingCode: rawPairing ? String(rawPairing) : null,
       updatedAt: d.updatedAt ? String(d.updatedAt) : undefined
     }
   };
@@ -8864,18 +9005,21 @@ function handleWAGateSessionStatus_(payload, adminUser) {
   const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
   const customNameMap = loadWAGateDeviceNamesMap_(ss);
   const customName = customNameMap[sessionId] ? String(customNameMap[sessionId]).trim() : '';
+  const rawQr = d.qrCode || d.qr_code || d.qr || null;
+  const rawPairing = d.pairingCode || d.pairing_code || null;
+  const rawPhoneOut = d.phoneNumber || d.phone_number || d.phone || null;
   return {
     status: 'success',
     message: 'Status perangkat dimuat.',
     data: {
-      sessionId: String(d.sessionId || sessionId),
-      deviceName: customName || String(d.deviceName || sessionId),
-      phoneNumber: d.phoneNumber ? String(d.phoneNumber) : null,
-      status: String(d.status || 'disconnected'),
+      sessionId: extractWAGateSessionIdFromItem_(d) || sessionId,
+      deviceName: customName || String(d.deviceName || d.device_name || d.name || sessionId),
+      phoneNumber: rawPhoneOut ? String(rawPhoneOut) : null,
+      status: normalizeWAGateDeviceStatus_(d.status || d.state || d.connectionStatus),
       webhookUrl: isSuperAdmin ? (d.webhookUrl ? String(d.webhookUrl) : null) : null,
-      hasQr: Boolean(d.qrCode || d.hasQr),
-      qrCode: d.qrCode ? String(d.qrCode) : null,
-      pairingCode: d.pairingCode ? String(d.pairingCode) : null,
+      hasQr: Boolean(rawQr || d.hasQr || d.has_qr),
+      qrCode: rawQr ? String(rawQr) : null,
+      pairingCode: rawPairing ? String(rawPairing) : null,
       updatedAt: d.updatedAt ? String(d.updatedAt) : undefined
     }
   };
@@ -9108,6 +9252,7 @@ function handleWAGateGetChats_(payload, adminUser) {
 
   const limit = Math.max(50, Math.min(600, Number(payload && payload.limit) || 350));
   const rawRows = readSheetAsObjects_(sheet);
+  const customNameMap = loadWAGateDeviceNamesMap_(ss);
   const messages = [];
 
   for (let i = rawRows.length - 1; i >= 0 && messages.length < limit; i--) {
@@ -9119,12 +9264,13 @@ function handleWAGateGetChats_(payload, adminUser) {
     const arahRaw = String(row.Arah || '').trim().toLowerCase();
     const isOut = arahRaw === 'keluar' || arahRaw === 'out';
     const isGroup = String(row.Is_Group || '').trim().toLowerCase() === 'ya' || String(row.Chat_JID || '').indexOf('@g.us') !== -1;
+    const mappedDeviceName = sess && customNameMap[sess] ? String(customNameMap[sess]).trim() : '';
 
     messages.push({
       idPesan: String(row.ID_Pesan || ('CHT-' + i)),
       messageId: String(row.Message_ID || ''),
       sessionId: sess,
-      deviceName: String(row.Nama_Perangkat || sess || ''),
+      deviceName: mappedDeviceName || String(row.Nama_Perangkat || sess || ''),
       chatJid: String(row.Chat_JID || ''),
       noWa: String(row.No_WA || ''),
       contactName: String(row.Nama_Kontak || row.No_WA || ''),
@@ -9244,10 +9390,29 @@ function handleWAGateSendChat_(payload, adminUser) {
   };
 }
 
+function parseWebhookTimestamp_(rawTs) {
+  if (rawTs === undefined || rawTs === null || rawTs === '') return new Date();
+  if (typeof rawTs === 'number' && isFinite(rawTs) && rawTs > 0) {
+    // WAGate mengirim Unix timestamp dalam satuan detik (10 digit, < 1e12)
+    const ms = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? new Date() : d;
+  }
+  const str = String(rawTs).trim();
+  if (/^\d{9,13}$/.test(str)) {
+    const num = Number(str);
+    const ms = num < 1e12 ? num * 1000 : num;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? new Date() : d;
+  }
+  const d = new Date(str);
+  return isNaN(d.getTime()) ? new Date() : d;
+}
+
 function handleWAGateWebhook_(payload, e) {
   let lock = null;
   try {
-    const eventName = String((payload && payload.event) || '').trim();
+    const eventName = String((payload && payload.event) || '').trim().toLowerCase();
     if (eventName === 'webhook.test') {
       return {
         ok: true,
@@ -9276,8 +9441,14 @@ function handleWAGateWebhook_(payload, e) {
       }
     }
 
-    const messageId = String(payload.messageId || '').trim();
-    const sessionId = String(payload.sessionId || '').trim();
+    const nestedData =
+      payload && payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
+        ? payload.data
+        : null;
+    const msg = nestedData ? Object.assign({}, payload, nestedData) : (payload || {});
+
+    const messageId = String(msg.messageId || msg.message_id || msg.id || '').trim();
+    const sessionId = String(msg.sessionId || msg.session_id || msg.deviceId || msg.device_id || '').trim();
     const cache = CacheService.getScriptCache();
     if (messageId) {
       const dedupKey = 'WG_MSG_' + sha256Hex_(sessionId + '|' + messageId).substring(0, 32);
@@ -9287,19 +9458,29 @@ function handleWAGateWebhook_(payload, e) {
       cache.put(dedupKey, '1', 600);
     }
 
-    const rawFrom = String(payload.from || '').trim();
-    const rawSender = String(payload.sender || rawFrom).trim();
-    const isGroup = Boolean(payload.isGroup) || rawFrom.indexOf('@g.us') !== -1;
+    const isFromMe = Boolean(msg.fromMe === true || msg.from_me === true || eventName === 'message.sent');
+    const rawFrom = String(msg.from || msg.remoteJid || msg.chatJid || msg.chat || '').trim();
+    const rawTo = String(msg.to || '').trim();
+    const rawPeer = isFromMe ? (rawTo || rawFrom) : rawFrom;
+    const rawSender = String(msg.sender || msg.participant || rawPeer).trim();
+    const isGroup = Boolean(msg.isGroup || msg.is_group) || rawPeer.indexOf('@g.us') !== -1;
     const senderDigits = safeNormalizeOrKeep_(rawSender.split('@')[0]);
-    const fromDigits = safeNormalizeOrKeep_(rawFrom.split('@')[0]);
-    const noWa = isGroup ? (senderDigits || rawFrom) : (fromDigits || senderDigits || rawFrom);
-    const chatJid = rawFrom || (noWa ? noWa + '@s.whatsapp.net' : '');
-    const pushName = sanitizeTextInput_(payload.pushName || noWa || 'Kontak WA', 100, false);
-    const msgType = String(payload.msgType || 'text').trim().substring(0, 40);
-    const textBody = String(payload.text || '').trim() || ('[' + msgType + ']');
-    const waktuStr = payload.timestamp
-      ? formatTimestamp_(new Date(payload.timestamp))
-      : formatTimestamp_(new Date());
+    const peerDigits = safeNormalizeOrKeep_(rawPeer.split('@')[0]);
+    const noWa = isGroup ? (senderDigits || rawPeer) : (peerDigits || senderDigits || rawPeer);
+    const chatJid = rawPeer || (noWa ? noWa + '@s.whatsapp.net' : '');
+    const rawGroupName = String(msg.groupName || msg.groupSubject || msg.subject || '').trim();
+    const rawPushName = String(msg.pushName || msg.push_name || msg.senderName || msg.name || '').trim();
+    const contactName = sanitizeTextInput_(
+      (isGroup ? (rawGroupName || rawPushName || 'Grup WA') : (rawPushName || noWa || 'Kontak WA')),
+      100,
+      false
+    );
+    const senderDisplayName = sanitizeTextInput_(rawPushName || noWa || (isFromMe ? 'WhatsApp' : 'Kontak WA'), 80, false);
+    const msgType = String(msg.msgType || msg.msg_type || msg.type || 'text').trim().substring(0, 40);
+    const rawText = String(msg.text || msg.message || msg.body || msg.caption || '').trim();
+    const textBody = rawText || ('[' + msgType + ']');
+    const mediaUrl = String(msg.mediaUrl || msg.media_url || '').trim();
+    const waktuStr = formatTimestamp_(parseWebhookTimestamp_(msg.timestamp !== undefined ? msg.timestamp : payload.timestamp));
 
     lock = LockService.getScriptLock();
     if (!lock.tryLock(15000)) {
@@ -9307,28 +9488,33 @@ function handleWAGateWebhook_(payload, e) {
     }
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const customNameMap = loadWAGateDeviceNamesMap_(ss);
+    const resolvedDeviceName =
+      (sessionId && customNameMap[sessionId] ? String(customNameMap[sessionId]).trim() : '') ||
+      String(msg.deviceName || msg.device_name || sessionId || 'WAGate');
+
     appendObrolanWaRow_(ss, {
       messageId: messageId,
       sessionId: sessionId,
-      deviceName: String(payload.deviceName || sessionId || 'WAGate'),
+      deviceName: resolvedDeviceName,
       chatJid: chatJid,
       noWa: noWa,
-      contactName: pushName,
+      contactName: contactName,
       isGroup: isGroup,
-      direction: 'in',
+      direction: isFromMe ? 'out' : 'in',
       msgType: msgType,
       text: textBody,
-      mediaUrl: '',
+      mediaUrl: mediaUrl,
       waktu: waktuStr,
-      sentBy: pushName,
-      status: 'Diterima'
+      sentBy: isFromMe ? 'HP WhatsApp' : senderDisplayName,
+      status: isFromMe ? 'Terkirim' : 'Diterima'
     });
 
     // Bonus otomatis: jika pesan masuk berasal dari Grup WA Donatur target, tandai pengirim sbg Sudah Bergabung
-    if (isGroup && senderDigits && /^628\d{7,13}$/.test(senderDigits)) {
+    if (!isFromMe && isGroup && senderDigits && /^628\d{7,13}$/.test(senderDigits)) {
       const config = loadConfigObject_(ss);
       const targetGroupId = String(config.waGroupId || '').trim().toLowerCase();
-      if (targetGroupId && constantTimeEqual_(rawFrom.toLowerCase(), targetGroupId)) {
+      if (targetGroupId && constantTimeEqual_(rawPeer.toLowerCase(), targetGroupId)) {
         const donaturSheet = ss.getSheetByName(SHEET_NAMES.DONATUR);
         if (donaturSheet && donaturSheet.getLastRow() > 1) {
           const idxMap = getHeaderIndexMap_(donaturSheet);
@@ -9352,7 +9538,7 @@ function handleWAGateWebhook_(payload, e) {
     return {
       ok: true,
       status: 'success',
-      message: 'Pesan masuk WAGate berhasil dicatat ke Obrolan_WA.'
+      message: 'Pesan webhook WAGate berhasil dicatat ke Obrolan_WA.'
     };
   } catch (err) {
     return {

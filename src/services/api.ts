@@ -2953,7 +2953,31 @@ export async function startWAGateSession(
   } catch (err) {
     return {
       status: 'error',
-      message: err instanceof Error ? err.message : 'Gagal memulai sesi perangkat WAGate.',
+      message: err instanceof Error ? err.message : 'Gagal memulai koneksi perangkat WhatsApp.',
+    };
+  }
+}
+
+export async function updateWAGateDeviceName(
+  gasUrl: string,
+  payload: { sessionId: string; deviceName: string },
+  adminToken?: string
+): Promise<ApiResult<{ sessionId: string; deviceName: string }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan data belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ sessionId: string; deviceName: string }>(url, {
+      action: 'wagateUpdateDevice',
+      adminToken: adminToken || '',
+      sessionId: payload.sessionId,
+      deviceName: payload.deviceName,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memperbarui nama perangkat WhatsApp.',
     };
   }
 }
@@ -2965,7 +2989,7 @@ export async function getWAGateSessionStatus(
 ): Promise<ApiResult<WAGateDevice>> {
   const url = gasUrl.trim();
   if (!url) {
-    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+    return { status: 'error', message: 'Layanan data belum terhubung.' };
   }
   try {
     return await callGasPost<WAGateDevice>(url, {
@@ -2976,7 +3000,7 @@ export async function getWAGateSessionStatus(
   } catch (err) {
     return {
       status: 'error',
-      message: err instanceof Error ? err.message : 'Gagal memeriksa status perangkat WAGate.',
+      message: err instanceof Error ? err.message : 'Gagal memeriksa status perangkat WhatsApp.',
     };
   }
 }
@@ -2988,7 +3012,7 @@ export async function logoutWAGateSession(
 ): Promise<ApiResult<{ sessionId: string }>> {
   const url = gasUrl.trim();
   if (!url) {
-    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+    return { status: 'error', message: 'Layanan data belum terhubung.' };
   }
   try {
     return await callGasPost<{ sessionId: string }>(url, {
@@ -2999,7 +3023,7 @@ export async function logoutWAGateSession(
   } catch (err) {
     return {
       status: 'error',
-      message: err instanceof Error ? err.message : 'Gagal memutuskan sesi perangkat WAGate.',
+      message: err instanceof Error ? err.message : 'Gagal memutuskan perangkat WhatsApp.',
     };
   }
 }
@@ -3011,7 +3035,7 @@ export async function deleteWAGateSession(
 ): Promise<ApiResult<{ sessionId: string }>> {
   const url = gasUrl.trim();
   if (!url) {
-    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+    return { status: 'error', message: 'Layanan data belum terhubung.' };
   }
   try {
     return await callGasPost<{ sessionId: string }>(url, {
@@ -3022,7 +3046,7 @@ export async function deleteWAGateSession(
   } catch (err) {
     return {
       status: 'error',
-      message: err instanceof Error ? err.message : 'Gagal menghapus perangkat WAGate.',
+      message: err instanceof Error ? err.message : 'Gagal menghapus perangkat WhatsApp.',
     };
   }
 }

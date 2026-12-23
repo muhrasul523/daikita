@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Edit3,
   Eye,
   EyeOff,
   Hash,
@@ -34,6 +35,7 @@ import {
   saveWaGatewaySettings,
   startWAGateSession,
   testWAGateWebhook,
+  updateWAGateDeviceName,
 } from '../services/api';
 import {
   AdminRole,
@@ -107,6 +109,9 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
   const [copiedKey, setCopiedKey] = useState('');
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
   const [confirmDeleteDevice, setConfirmDeleteDevice] = useState<WAGateDevice | null>(null);
+  const [editingDevice, setEditingDevice] = useState<WAGateDevice | null>(null);
+  const [editDeviceNameInput, setEditDeviceNameInput] = useState('');
+  const [isSavingDeviceEdit, setIsSavingDeviceEdit] = useState(false);
 
   // Webhook management (Super Admin)
   const [webhooks, setWebhooks] = useState<WAGateWebhookListResult | null>(null);
@@ -285,7 +290,7 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
       {
         deviceName: cleanName,
         phoneNumber: linkingMode === 'pairing' ? pairingPhoneInput.trim() : undefined,
-        webhookUrl: customWebhookInput.trim() || undefined,
+        webhookUrl: isSuperAdmin ? customWebhookInput.trim() || undefined : undefined,
       },
       adminToken
     );
@@ -303,7 +308,40 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
       );
       await onRefreshDevices();
     } else {
-      onNotify('error', 'Gagal memulai sesi perangkat WA', res.message);
+      onNotify('error', 'Gagal memulai koneksi perangkat WA', res.message);
+    }
+  };
+
+  const handleOpenEditDevice = (dev: WAGateDevice) => {
+    setEditingDevice(dev);
+    setEditDeviceNameInput(dev.deviceName || '');
+  };
+
+  const handleSaveDeviceEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDevice) return;
+    const cleanName = editDeviceNameInput.trim();
+    if (cleanName.length < 2) {
+      onNotify('error', 'Nama perangkat terlalu pendek', 'Masukkan minimal 2 karakter.');
+      return;
+    }
+    setIsSavingDeviceEdit(true);
+    const res = await updateWAGateDeviceName(
+      gasUrl,
+      { sessionId: editingDevice.sessionId, deviceName: cleanName },
+      adminToken
+    );
+    setIsSavingDeviceEdit(false);
+    if (res.status === 'success') {
+      onNotify(
+        'success',
+        'Nama perangkat diperbarui',
+        `Perangkat kini bernama "${cleanName}".`
+      );
+      setEditingDevice(null);
+      await onRefreshDevices();
+    } else {
+      onNotify('error', 'Gagal memperbarui perangkat', res.message);
     }
   };
 
@@ -456,26 +494,38 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                Perangkat WA &amp; Koneksi Gateway
+                {isSuperAdmin ? 'Perangkat WA & Koneksi Gateway' : 'Perangkat WhatsApp'}
               </h2>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 text-[11px] font-bold border ${
-                  activeProvider === 'wagate'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                    : 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
-                }`}
-              >
-                {activeProvider === 'wagate' ? (
-                  <Wifi className="h-3 w-3 shrink-0" />
-                ) : (
-                  <KeyRound className="h-3 w-3 shrink-0" />
-                )}
-                <span>Mode Aktif: {activeProvider === 'wagate' ? 'WAGate API' : 'ReChat / MiPos'}</span>
-              </span>
+              {isSuperAdmin ? (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 text-[11px] font-bold border ${
+                    activeProvider === 'wagate'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                  }`}
+                >
+                  {activeProvider === 'wagate' ? (
+                    <Wifi className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <KeyRound className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>Mode Aktif: {activeProvider === 'wagate' ? 'WAGate API' : 'ReChat / MiPos'}</span>
+                </span>
+              ) : (
+                activeProvider === 'wagate' &&
+                isWAGateConfigured && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 text-[11px] font-bold border bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 tabular-nums">
+                    <Wifi className="h-3 w-3 shrink-0" />
+                    <span>
+                      {connectedCount} / {devices.length} Terhubung
+                    </span>
+                  </span>
+                )
+              )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 safe-wrap">
-              Kelola nomor WhatsApp terhubung via Scan Kode QR atau Kode 8 Digit (Passkey) untuk
-              notifikasi otomatis, broadcast, tarik grup, dan live chat Obrolan WA.
+              Kelola nomor WhatsApp terhubung via Scan Kode QR atau Kode 8 Digit untuk notifikasi
+              otomatis, broadcast, grup WA, dan obrolan donatur.
             </p>
           </div>
 
@@ -605,15 +655,21 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
           </form>
         )}
 
-        {/* Info bila masih di mode ReChat */}
+        {/* Info bila multi-perangkat belum aktif */}
         {activeProvider !== 'wagate' && (
           <div className="mt-4 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
               <AlertCircle className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
               <p className="text-xs text-sky-900 dark:text-sky-200 safe-wrap">
-                Saat ini sistem masih menggunakan jalur <strong>ReChat / MiPos</strong>. Fitur
-                tambah perangkat multi-nomor, scan QR / Kode 8 Digit, dan Obrolan WA real-time aktif
-                penuh setelah beralih ke mode <strong>WAGate</strong>.
+                {isSuperAdmin ? (
+                  <>
+                    Saat ini sistem masih menggunakan jalur <strong>ReChat / MiPos</strong>. Fitur
+                    tambah perangkat multi-nomor, scan QR / Kode 8 Digit, dan Obrolan WA real-time
+                    aktif penuh setelah beralih ke mode <strong>WAGate</strong>.
+                  </>
+                ) : (
+                  'Pengelolaan multi-perangkat WhatsApp belum diaktifkan oleh Super Admin. Hubungi Super Admin bila Anda perlu menautkan nomor WhatsApp di sini.'
+                )}
               </p>
             </div>
             {isSuperAdmin && (
@@ -631,161 +687,170 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
         )}
       </div>
 
-      {/* Konten utama WAGate */}
+      {/* Konten utama Perangkat WhatsApp */}
       {activeProvider === 'wagate' && (
         <>
           {!isWAGateConfigured ? (
             <div className="glass-surface rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/25 p-6 text-center space-y-2">
-              <KeyRound className="h-8 w-8 text-amber-600 dark:text-amber-400 mx-auto" />
+              <Smartphone className="h-8 w-8 text-amber-600 dark:text-amber-400 mx-auto" />
               <h3 className="text-sm font-bold text-amber-950 dark:text-amber-100">
-                Token WAGate Belum Dikonfigurasi
+                {isSuperAdmin ? 'Token WAGate Belum Dikonfigurasi' : 'Layanan WhatsApp Belum Aktif'}
               </h3>
               <p className="text-xs text-amber-800 dark:text-amber-300 max-w-md mx-auto">
                 {isSuperAdmin
                   ? 'Klik tombol "Atur Token WAGate" di atas dan masukkan Token Aplikasi (kwa_...) untuk mulai menghubungkan perangkat WhatsApp.'
-                  : 'Hubungi Super Admin untuk mengisi Token Aplikasi WAGate terlebih dahulu.'}
+                  : 'Hubungi Super Admin untuk mengaktifkan layanan koneksi WhatsApp terlebih dahulu.'}
               </p>
             </div>
           ) : (
             <>
-              {/* Kartu Tambah Nomor WhatsApp Baru (seperti screenshot WAGate) */}
-              {!hasRestrictedSessions && (
-                <form
-                  onSubmit={handleStartNewDevice}
-                  className="glass-surface rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-4 sm:p-5 space-y-4"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
-                        Tambah Nomor WhatsApp Baru
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
-                        ID Perangkat (<span className="font-mono">dev_...</span>) dibuat otomatis
-                        oleh sistem.{' '}
-                        {devicesMeta && (
-                          <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            Kuota: {devicesMeta.totalDevices} / {devicesMeta.maxDevices} perangkat
-                          </span>
-                        )}
-                      </p>
-                    </div>
-
-                    {/* Toggle Mode: Scan Kode QR vs Kode 8 Digit */}
-                    <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 p-1 self-start">
-                      <button
-                        type="button"
-                        onClick={() => setLinkingMode('qr')}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                          linkingMode === 'qr'
-                            ? 'bg-emerald-600 text-white shadow-sm'
-                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        <QrCode className="h-3.5 w-3.5" />
-                        <span>Scan Kode QR</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLinkingMode('pairing')}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                          linkingMode === 'pairing'
-                            ? 'bg-emerald-600 text-white shadow-sm'
-                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        <Hash className="h-3.5 w-3.5" />
-                        <span>Kode 8 Digit</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        Nama Perangkat
-                      </label>
-                      <input
-                        type="text"
-                        value={deviceNameInput}
-                        onChange={(e) => setDeviceNameInput(e.target.value)}
-                        placeholder="contoh: WhatsApp CS DAIKITA"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
-
-                    {linkingMode === 'pairing' ? (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                          Nomor WhatsApp Perangkat (Wajib untuk Kode 8 Digit)
-                        </label>
-                        <input
-                          type="tel"
-                          value={pairingPhoneInput}
-                          onChange={(e) => setPairingPhoneInput(e.target.value)}
-                          placeholder="6281234567890 atau 0812..."
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                        />
-                      </div>
-                    ) : (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                          Tautan Notifikasi Pesan Masuk / Webhook (Opsional)
-                        </label>
-                        <input
-                          type="url"
-                          value={customWebhookInput}
-                          onChange={(e) => setCustomWebhookInput(e.target.value)}
-                          placeholder={gasUrl || 'https://script.google.com/macros/s/.../exec'}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="submit"
-                      disabled={
-                        isStartingSession ||
-                        (devicesMeta !== null && devicesMeta.canCreateDevice === false)
-                      }
-                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 shadow-sm cursor-pointer"
-                    >
-                      {isStartingSession ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
+              {/* Kartu Tambah Nomor WhatsApp Baru (dapat digunakan Admin & Super Admin) */}
+              <form
+                onSubmit={handleStartNewDevice}
+                className="glass-surface rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
+                      Tambah Nomor WhatsApp Baru
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
+                      {isSuperAdmin ? (
+                        <>
+                          ID Perangkat (<span className="font-mono">dev_...</span>) dibuat otomatis
+                          oleh sistem.{' '}
+                        </>
                       ) : (
-                        <Plus className="h-4 w-4" />
+                        'Tambahkan perangkat baru lalu tautkan WhatsApp melalui Scan Kode QR atau Kode 8 Digit. '
                       )}
-                      <span>
-                        {linkingMode === 'pairing'
-                          ? 'Tambah & Buat Kode 8 Digit'
-                          : 'Tambah & Tampilkan Kode QR'}
-                      </span>
-                    </button>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {linkingMode === 'pairing'
-                        ? 'Di HP: WhatsApp → Perangkat Tertaut → Tautkan dengan nomor telepon → masukkan kode 8 digit.'
-                        : 'Di HP: WhatsApp → Perangkat Tertaut → Tautkan Perangkat → arahkan kamera ke QR.'}
+                      {devicesMeta && (
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          Kuota: {devicesMeta.totalDevices} / {devicesMeta.maxDevices} perangkat
+                        </span>
+                      )}
                     </p>
                   </div>
-                </form>
-              )}
 
-              {/* Daftar Perangkat WA */}
+                  {/* Toggle Mode: Scan Kode QR vs Kode 8 Digit */}
+                  <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 p-1 self-start">
+                    <button
+                      type="button"
+                      onClick={() => setLinkingMode('qr')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                        linkingMode === 'qr'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Scan Kode QR</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkingMode('pairing')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                        linkingMode === 'pairing'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Hash className="h-3.5 w-3.5" />
+                      <span>Kode 8 Digit</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  className={`grid grid-cols-1 ${
+                    linkingMode === 'pairing' || isSuperAdmin ? 'md:grid-cols-2' : ''
+                  } gap-3`}
+                >
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Nama Perangkat
+                    </label>
+                    <input
+                      type="text"
+                      value={deviceNameInput}
+                      onChange={(e) => setDeviceNameInput(e.target.value)}
+                      placeholder="contoh: WhatsApp CS DAIKITA"
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {linkingMode === 'pairing' ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Nomor WhatsApp Perangkat (Wajib untuk Kode 8 Digit)
+                      </label>
+                      <input
+                        type="tel"
+                        value={pairingPhoneInput}
+                        onChange={(e) => setPairingPhoneInput(e.target.value)}
+                        placeholder="6281234567890 atau 0812..."
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  ) : isSuperAdmin ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Tautan Notifikasi Pesan Masuk / Webhook (Opsional)
+                      </label>
+                      <input
+                        type="url"
+                        value={customWebhookInput}
+                        onChange={(e) => setCustomWebhookInput(e.target.value)}
+                        placeholder={gasUrl || 'https://script.google.com/macros/s/.../exec'}
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="submit"
+                    disabled={
+                      isStartingSession ||
+                      (devicesMeta !== null && devicesMeta.canCreateDevice === false)
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 shadow-sm cursor-pointer"
+                  >
+                    {isStartingSession ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Plus className="h-4 w-4" />
+                    )}
+                    <span>
+                      {linkingMode === 'pairing'
+                        ? 'Tambah & Buat Kode 8 Digit'
+                        : 'Tambah & Tampilkan Kode QR'}
+                    </span>
+                  </button>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {linkingMode === 'pairing'
+                      ? 'Di HP: WhatsApp → Perangkat Tertaut → Tautkan dengan nomor telepon → masukkan kode 8 digit.'
+                      : 'Di HP: WhatsApp → Perangkat Tertaut → Tautkan Perangkat → arahkan kamera ke QR.'}
+                  </p>
+                </div>
+              </form>
+
+              {/* Daftar Semua Perangkat WA & Status Koneksi */}
               <div className="glass-surface rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                      Daftar Perangkat WA ({devices.length})
+                      Status Semua Perangkat WA ({devices.length})
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {connectedCount} perangkat aktif terhubung. Pantau status atau hubungkan ulang
-                      via Kode QR maupun Kode 8 Digit.
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                      {connectedCount} terhubung · {Math.max(0, devices.length - connectedCount)}{' '}
+                      belum terhubung. Anda dapat mengubah nama atau menautkan ulang lewat Scan QR
+                      maupun Kode 8 Digit.
                     </p>
                   </div>
                   {hasRestrictedSessions && (
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                      Akses dibatasi ke perangkat tertentu oleh Super Admin
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 px-2.5 py-1 text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                      Menampilkan status seluruh perangkat WA
                     </span>
                   )}
                 </div>
@@ -793,13 +858,13 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                 {isLoadingDevices && devices.length === 0 ? (
                   <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                     <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
-                    <span>Memuat daftar perangkat dari WAGate...</span>
+                    <span>Memuat daftar perangkat WhatsApp...</span>
                   </div>
                 ) : devices.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 py-10 px-4 text-center space-y-1.5">
                     <Smartphone className="h-7 w-7 text-slate-400 mx-auto" />
                     <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      Belum ada perangkat WhatsApp pada akun ini.
+                      Belum ada perangkat WhatsApp yang terdaftar.
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       Masukkan nama perangkat di formulir atas lalu klik Tambah untuk menautkan
@@ -868,23 +933,25 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                             </span>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 px-3 py-1.5 text-[11px]">
-                            <span className="font-mono text-slate-600 dark:text-slate-300 truncate">
-                              ID: {dev.sessionId}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleCopy(`id-${dev.sessionId}`, dev.sessionId)}
-                              className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0 cursor-pointer"
-                            >
-                              {copiedKey === `id-${dev.sessionId}` ? (
-                                <Check className="h-3 w-3" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                              <span>{copiedKey === `id-${dev.sessionId}` ? 'Disalin' : 'Salin'}</span>
-                            </button>
-                          </div>
+                          {isSuperAdmin && (
+                            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 px-3 py-1.5 text-[11px]">
+                              <span className="font-mono text-slate-600 dark:text-slate-300 truncate">
+                                ID: {dev.sessionId}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(`id-${dev.sessionId}`, dev.sessionId)}
+                                className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0 cursor-pointer"
+                              >
+                                {copiedKey === `id-${dev.sessionId}` ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>{copiedKey === `id-${dev.sessionId}` ? 'Disalin' : 'Salin'}</span>
+                              </button>
+                            </div>
+                          )}
 
                           <div className="flex flex-wrap items-center gap-1.5 pt-1">
                             {!isConnected && (
@@ -909,6 +976,16 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                                 </button>
                               </>
                             )}
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleOpenEditDevice(dev)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              <span>Edit</span>
+                            </button>
 
                             {isSuperAdmin && !isDefault && isConnected && (
                               <button
@@ -1116,7 +1193,116 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
         </div>
       )}
 
-      {/* Modal Live QR Code / Kode 8 Digit (Passkey) + Auto-Polling */}
+      {/* Modal Edit Perangkat WhatsApp */}
+      {editingDevice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleSaveDeviceEdit}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                  Edit Perangkat WhatsApp
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {editingDevice.phoneNumber
+                    ? `Nomor tertaut: +${editingDevice.phoneNumber}`
+                    : 'Belum tertaut nomor WhatsApp'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDevice(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Nama Perangkat
+              </label>
+              <input
+                type="text"
+                value={editDeviceNameInput}
+                onChange={(e) => setEditDeviceNameInput(e.target.value)}
+                placeholder="contoh: WhatsApp CS DAIKITA"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                autoFocus
+              />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Mengubah nama perangkat tidak memutus koneksi WhatsApp yang sedang aktif.
+              </p>
+            </div>
+
+            {editingDevice.status !== 'connected' && (
+              <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/80 bg-emerald-50/50 dark:bg-emerald-950/30 p-3 space-y-2">
+                <p className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">
+                  Perangkat belum terhubung. Tautkan langsung:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = {
+                        ...editingDevice,
+                        deviceName: editDeviceNameInput.trim() || editingDevice.deviceName,
+                      };
+                      setEditingDevice(null);
+                      void handleReconnectDevice(target, 'qr');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>Scan Kode QR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = {
+                        ...editingDevice,
+                        deviceName: editDeviceNameInput.trim() || editingDevice.deviceName,
+                      };
+                      setEditingDevice(null);
+                      void handleReconnectDevice(target, 'pairing');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 cursor-pointer"
+                  >
+                    <Hash className="h-3.5 w-3.5" />
+                    <span>Kode 8 Digit</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingDevice(null)}
+                className="rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingDeviceEdit}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingDeviceEdit ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                <span>Simpan Nama</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Live QR Code / Kode 8 Digit + Auto-Polling */}
       {linkingDevice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4">
@@ -1130,7 +1316,13 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                     : 'Scan Kode QR WhatsApp'}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {linkingDevice.deviceName} · <span className="font-mono">{linkingDevice.sessionId}</span>
+                  {linkingDevice.deviceName}
+                  {isSuperAdmin && (
+                    <>
+                      {' '}
+                      · <span className="font-mono">{linkingDevice.sessionId}</span>
+                    </>
+                  )}
                 </p>
               </div>
               <button
@@ -1149,7 +1341,9 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                   Perangkat Aktif &amp; Siap Digunakan
                 </p>
                 <p className="text-xs font-mono text-emerald-800 dark:text-emerald-300 tabular-nums">
-                  {linkingDevice.phoneNumber ? `+${linkingDevice.phoneNumber}` : linkingDevice.sessionId}
+                  {linkingDevice.phoneNumber
+                    ? `+${linkingDevice.phoneNumber}`
+                    : linkingDevice.deviceName}
                 </p>
               </div>
             ) : linkingModalMode === 'pairing' && linkingDevice.pairingCode ? (
@@ -1185,7 +1379,7 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                 <div className="inline-block rounded-2xl bg-white p-3 shadow-sm border border-slate-200">
                   <img
                     src={linkingDevice.qrCode}
-                    alt="QR Code WhatsApp WAGate"
+                    alt="Kode QR WhatsApp"
                     className="h-56 w-56 object-contain mx-auto"
                   />
                 </div>
@@ -1199,7 +1393,7 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
               <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-6 text-center space-y-2">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-600 mx-auto" />
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Menunggu server WAGate menyiapkan kode penautan...
+                  Menyiapkan kode penautan WhatsApp...
                 </p>
               </div>
             )}
@@ -1215,7 +1409,7 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                 )}
                 <span>
                   {linkingDevice.status === 'connected'
-                    ? 'Status sinkron.'
+                    ? 'WhatsApp sudah terhubung.'
                     : 'Memantau status koneksi otomatis setiap 3 detik...'}
                 </span>
               </span>

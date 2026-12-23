@@ -1451,7 +1451,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     } else if (connectionStatus !== 'connected') {
       onNotify(
         'error',
-        'Sinkronisasi server belum aktif',
+        'Layanan pengiriman otomatis belum terhubung',
         'Kirim otomatis via broadcast membutuhkan koneksi layanan aktif. Anda tetap bisa memakai tombol Salin Teks atau Buka wa.me.'
       );
       return;
@@ -1523,7 +1523,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
     if (connectionStatus !== 'connected') {
       onNotify(
         'error',
-        'Sinkronisasi server belum aktif',
+        'Layanan pengiriman otomatis belum terhubung',
         'Kirim otomatis via broadcast membutuhkan koneksi layanan aktif. Anda tetap bisa memakai tombol Salin Teks atau Buka wa.me.'
       );
       return;
@@ -3134,7 +3134,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
                     <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Perangkat WA Pengirim (WAGate)</span>
+                    <span>Perangkat WA Pengirim</span>
                   </label>
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     {waDevices.filter((d) => d.status === 'connected').length} perangkat terhubung
@@ -3850,7 +3850,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                   <span className="text-slate-500 dark:text-slate-400">Mode Pengiriman</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-100">
                     {sendMode === 'scheduled'
-                      ? 'Terjadwal (Antrean Server)'
+                      ? 'Terjadwal (Kirim Otomatis)'
                       : 'Kirim Sekarang (Live)'}
                   </span>
                 </div>
@@ -3910,7 +3910,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
               {/* Info Mode Live / Terjadwal */}
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed safe-wrap">
                 {sendMode === 'scheduled'
-                  ? 'Semua pesan akan dimasukkan ke Sheet Antrean_Pesan dan diproses otomatis oleh pemicu server sesuai jadwal masing-masing (tab browser boleh ditutup).'
+                  ? 'Semua pesan akan masuk ke antrean pengiriman dan dikirim otomatis sesuai jadwal masing-masing (tab browser boleh ditutup).'
                   : broadcastSchedulePreview.totalDurationSec >= 900
                   ? 'Catatan: Estimasi durasi cukup panjang. Pada mode Kirim Sekarang, tab browser harus tetap terbuka sampai selesai. Jika ingin tutup browser, batalkan lalu pilih mode Terjadwal.'
                   : 'Pada mode Kirim Sekarang, pastikan tab browser tetap terbuka selama proses pengiriman berlangsung.'}

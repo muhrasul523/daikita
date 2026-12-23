@@ -52,6 +52,7 @@ interface TabGrupWaProps {
   connectionStatus: 'connected' | 'local' | 'error';
   gasUrl?: string;
   adminToken?: string;
+  isSuperAdmin?: boolean;
   waDevices?: WAGateDevice[];
   onUpdateStatusGrup: (
     idDonatur: string,
@@ -87,6 +88,7 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
   connectionStatus,
   gasUrl,
   adminToken,
+  isSuperAdmin = false,
   waDevices = [],
   onUpdateStatusGrup,
   onBulkUpdateStatusGrup,
@@ -424,7 +426,7 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
       onNotify(
         'error',
         'Belum ada nomor WA valid',
-        'Tempel hasil Scrab Nomor dari ReChat atau unggah file .txt/.csv terlebih dahulu.'
+        'Tempel daftar nomor anggota grup atau unggah file .txt/.csv terlebih dahulu.'
       );
       return;
     }
@@ -461,8 +463,8 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
             Pantauan Grup WhatsApp Donatur
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 safe-wrap">
-            Deteksi otomatis donatur yang sudah bergabung ke grup WhatsApp melalui sinkronisasi
-            ReChat, webhook grup, atau cocokkan hasil Scrab Nomor secara instan.
+            Deteksi otomatis donatur yang sudah bergabung ke grup WhatsApp atau cocokkan daftar
+            nomor anggota grup secara instan.
           </p>
         </div>
         {onOpenSettings && (
@@ -552,9 +554,8 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
                 Deteksi Otomatis Anggota Grup WhatsApp
               </h2>
               <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 safe-wrap">
-                Tidak perlu menandai satu per satu. Sistem mendeteksi anggota grup secara otomatis
-                melalui API ReChat, Webhook Real-Time, atau pencocokan massal dari fitur{' '}
-                <strong>Kontak → Scrab Nomor</strong> ReChat.
+                Tidak perlu menandai satu per satu. Sistem dapat mendeteksi anggota grup secara
+                otomatis atau mencocokkan daftar nomor anggota grup secara massal.
               </p>
             </div>
           </div>
@@ -567,7 +568,7 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncingApi ? 'animate-spin' : ''}`} />
-              <span>{isSyncingApi ? 'Mendeteksi...' : 'Deteksi Otomatis via API'}</span>
+              <span>{isSyncingApi ? 'Mendeteksi...' : 'Deteksi Anggota Otomatis'}</span>
             </button>
 
             <button
@@ -580,21 +581,23 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
               }`}
             >
               <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
-              <span>Cocokkan Scrab Nomor</span>
+              <span>Cocokkan Daftar Nomor</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowWebhookTip((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                showWebhookTip
-                  ? 'border-sky-400 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-sky-300'
-              }`}
-            >
-              <Webhook className="h-3.5 w-3.5 shrink-0" />
-              <span>Webhook Real-Time</span>
-            </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowWebhookTip((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  showWebhookTip
+                    ? 'border-sky-400 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-sky-300'
+                }`}
+              >
+                <Webhook className="h-3.5 w-3.5 shrink-0" />
+                <span>Webhook Real-Time</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -607,7 +610,7 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
                   htmlFor="grupwa-wagate-device"
                   className="text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap"
                 >
-                  Perangkat WA (WAGate):
+                  Perangkat WA:
                 </label>
                 {waDevices.length > 0 ? (
                   <select
@@ -722,12 +725,11 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-teal-950 dark:text-teal-100">
-                  Pencocokan Instan dari ReChat → Kontak → Scrab Nomor
+                  Pencocokan Instan dari Daftar Nomor Anggota Grup
                 </p>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 safe-wrap">
-                  Salin seluruh daftar nomor anggota grup dari menu <strong>Scrab Nomor</strong> di
-                  ReChat (format bebas: dipisah baris, koma, CSV, atau teks mentah) lalu tempel di
-                  bawah atau unggah file `.txt`/`.csv`.
+                  Salin seluruh daftar nomor anggota grup WhatsApp (format bebas: dipisah baris,
+                  koma, CSV, atau teks biasa) lalu tempel di bawah atau unggah file `.txt`/`.csv`.
                 </p>
               </div>
               <label className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-50 cursor-pointer shrink-0">
@@ -789,7 +791,7 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
           </div>
         )}
 
-        {showWebhookTip && (
+        {isSuperAdmin && showWebhookTip && (
           <div className="rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-sky-50/45 dark:bg-sky-950/30 p-4 space-y-2.5 text-xs">
             <p className="font-bold text-sky-950 dark:text-sky-100">
               Deteksi Real-Time Otomatis via Webhook ReChat

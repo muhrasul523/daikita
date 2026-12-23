@@ -561,6 +561,7 @@ export interface WAGateDevice {
   status: string; // 'connected' | 'qr_ready' | 'pairing_ready' | 'connecting' | 'disconnected'
   webhookUrl?: string;
   deviceToken?: string;
+  allowedForSend?: boolean;
   hasQr?: boolean;
   qrCode?: string | null;
   pairingCode?: string | null;

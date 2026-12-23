@@ -29,6 +29,7 @@ import { formatRupiah, validateAndNormalizeWA } from '../utils/formatters';
 interface TabObrolanWaProps {
   gasUrl: string;
   adminToken: string;
+  isSuperAdmin?: boolean;
   config: LembagaConfig;
   donaturList: Donatur[];
   devices: WAGateDevice[];
@@ -68,6 +69,7 @@ function formatShortTime(waktu: string): string {
 export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
   gasUrl,
   adminToken,
+  isSuperAdmin = false,
   config,
   donaturList,
   devices,
@@ -392,8 +394,8 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
               {isWAGate
-                ? 'Live chat real-time & kirim pesan via perangkat WAGate terhubung.'
-                : 'Mode ReChat: kirim pesan langsung ke donatur & catat riwayat percakapan.'}
+                ? 'Pantau pesan masuk & balas langsung melalui perangkat WhatsApp terhubung.'
+                : 'Kirim pesan langsung ke donatur & pantau riwayat percakapan.'}
             </p>
           </div>
         </div>
@@ -526,8 +528,18 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                   Belum ada percakapan ditemukan
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Klik <strong>Kirim Pesan Baru</strong> untuk memulai chat, atau aktifkan Webhook
-                  di menu <strong>Perangkat WA</strong> agar pesan masuk tampil otomatis di sini.
+                  {isSuperAdmin ? (
+                    <>
+                      Klik <strong>Kirim Pesan Baru</strong> untuk memulai chat, atau aktifkan
+                      Webhook di menu <strong>Perangkat WA</strong> agar pesan masuk tampil otomatis
+                      di sini.
+                    </>
+                  ) : (
+                    <>
+                      Klik <strong>Kirim Pesan Baru</strong> untuk memulai percakapan dengan donatur
+                      atau grup WhatsApp.
+                    </>
+                  )}
                 </p>
               </div>
             ) : (

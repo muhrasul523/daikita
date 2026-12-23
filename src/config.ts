@@ -17,10 +17,10 @@ export const DEFAULT_ADMIN_MENUS: AdminTabKey[] = [
   'konfirmasi',
   'verifikasi',
   'mutasi',
-  'grup_wa',
-  'broadcast',
-  'obrolan_wa',
   'perangkat_wa',
+  'obrolan_wa',
+  'broadcast',
+  'grup_wa',
   'riwayat_notifikasi',
   'teks_notifikasi',
 ];
@@ -32,17 +32,17 @@ export const CONFIGURABLE_ADMIN_MENUS: {
   group: 'utama' | 'wa';
   description: string;
 }[] = [
-  { key: 'dashboard', label: 'Dashboard', group: 'utama', description: 'Ringkasan, grafik dana & laporan' },
-  { key: 'donatur', label: 'Donatur', group: 'utama', description: 'Daftar donatur tetap, tambah & export CSV' },
-  { key: 'konfirmasi', label: 'Konfirmasi', group: 'utama', description: 'Input konfirmasi donasi atas nama donatur' },
-  { key: 'verifikasi', label: 'Verifikasi', group: 'utama', description: 'Validasi bukti transfer masuk' },
-  { key: 'mutasi', label: 'Mutasi', group: 'utama', description: 'Mutasi dana masuk & export CSV' },
-  { key: 'perangkat_wa', label: 'Perangkat WA', group: 'wa', description: 'Kelola & hubungkan nomor WA (QR / Kode 8 Digit)' },
-  { key: 'obrolan_wa', label: 'Obrolan WA (Live Chat)', group: 'wa', description: 'Live chat pesan masuk & kirim pesan langsung' },
-  { key: 'broadcast', label: 'Broadcast & Riwayat', group: 'wa', description: 'Kirim pesan massal, flyer & pantau japri' },
-  { key: 'grup_wa', label: 'Grup WA', group: 'wa', description: 'Sinkronisasi anggota & status grup donatur' },
-  { key: 'riwayat_notifikasi', label: 'Riwayat Notifikasi', group: 'wa', description: 'Antrean pesan tertunda, jeda/hentikan draf' },
-  { key: 'teks_notifikasi', label: 'Teks & Notifikasi', group: 'wa', description: 'Edit teks tampilan, template WA & Email' },
+  { key: 'dashboard', label: 'Dashboard', group: 'utama', description: 'Ringkasan dana, grafik perkembangan & laporan' },
+  { key: 'donatur', label: 'Data Donatur', group: 'utama', description: 'Daftar donatur tetap, tambah data & ekspor CSV' },
+  { key: 'konfirmasi', label: 'Konfirmasi Donasi', group: 'utama', description: 'Input konfirmasi donasi atas nama donatur' },
+  { key: 'verifikasi', label: 'Verifikasi Bukti', group: 'utama', description: 'Validasi bukti transfer donasi masuk' },
+  { key: 'mutasi', label: 'Mutasi Donasi', group: 'utama', description: 'Riwayat mutasi dana masuk & ekspor CSV' },
+  { key: 'perangkat_wa', label: 'Perangkat WA', group: 'wa', description: 'Tambah, ubah & tautkan WhatsApp via QR / Kode 8 Digit' },
+  { key: 'obrolan_wa', label: 'Obrolan WA', group: 'wa', description: 'Pantau pesan masuk & balas langsung ke donatur' },
+  { key: 'broadcast', label: 'Broadcast WA', group: 'wa', description: 'Kirim pesan massal, lampirkan flyer & catatan japri' },
+  { key: 'grup_wa', label: 'Grup WA Donatur', group: 'wa', description: 'Pantau keanggotaan & undang donatur ke grup WA' },
+  { key: 'riwayat_notifikasi', label: 'Antrean Notifikasi', group: 'wa', description: 'Pantau pesan proses, tertunda, gagal & kontrol draf' },
+  { key: 'teks_notifikasi', label: 'Format Pesan & Teks', group: 'wa', description: 'Atur teks tampilan, format WA, Email & jadwal otomatis' },
 ];
 
 /**

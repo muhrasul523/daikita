@@ -73,6 +73,7 @@ import {
 interface TabTeksNotifikasiProps {
   config: LembagaConfig;
   isLoading: boolean;
+  isSuperAdmin?: boolean;
   connectionStatus: 'connected' | 'local' | 'error';
   onSaveAppTextsAndNotif: (payload: SaveAppTextsAndNotifPayload) => Promise<boolean>;
   onSyncAutoReportTrigger: (enableAutoReport: boolean) => Promise<boolean>;
@@ -325,6 +326,7 @@ function renderReportPreviewSample(
 export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
   config,
   isLoading,
+  isSuperAdmin = false,
   connectionStatus,
   onSaveAppTextsAndNotif,
   onSyncAutoReportTrigger,
@@ -701,7 +703,7 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
     onNotify(
       'info',
       'Seluruh template WA dipersingkat ke standar baru',
-      'Klik "Simpan Perubahan" agar langsung aktif di server.'
+      'Klik "Simpan Perubahan" untuk menerapkan perubahan.'
     );
   };
 
@@ -1056,7 +1058,7 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
               {
                 key: 'otomatis',
                 label: 'Notif Harian & Panduan',
-                sub: 'Status trigger & daftar {tag}',
+                sub: 'Jadwal otomatis & panduan variabel',
                 icon: BellRing,
               },
             ] as const
@@ -1933,8 +1935,9 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
                   <span>Status &amp; Aktivasi Notifikasi Otomatis Harian</span>
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Pastikan trigger Google Apps Script aktif dan terpasang agar laporan harian
-                  terkirim tepat waktu setiap hari.
+                  {isSuperAdmin
+                    ? 'Pastikan trigger Google Apps Script aktif dan terpasang agar laporan harian terkirim tepat waktu setiap hari.'
+                    : 'Pastikan layanan pengiriman otomatis aktif agar laporan harian terkirim tepat waktu setiap hari.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1951,8 +1954,10 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
                   )}
                   <span>
                     {isSyncingTrigger
-                      ? 'Memasang Trigger...'
-                      : 'Aktifkan & Pasang Trigger Otomatis'}
+                      ? 'Mengaktifkan...'
+                      : isSuperAdmin
+                      ? 'Aktifkan & Pasang Trigger Otomatis'
+                      : 'Aktifkan Jadwal Otomatis'}
                   </span>
                 </button>
                 <button
@@ -2002,7 +2007,7 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
 
               <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/60 p-3.5 space-y-1">
                 <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  Trigger Apps Script
+                  {isSuperAdmin ? 'Trigger Apps Script' : 'Layanan Otomatis'}
                 </p>
                 <p
                   className={`text-sm font-bold tabular-nums flex items-center gap-1.5 ${
@@ -2019,15 +2024,17 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
                   <span>
                     {health
                       ? health.triggerInstalled
-                        ? `Terpasang (${health.triggerCount} trigger)`
-                        : 'Belum Terpasang'
+                        ? isSuperAdmin
+                          ? `Terpasang (${health.triggerCount} trigger)`
+                          : 'Aktif & Siap'
+                        : 'Belum Aktif'
                       : 'Belum Dicek'}
                   </span>
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {health
                     ? `Utama 5 mnt: ${health.recurringTriggerActive ? 'OK' : 'Off'} · Cadangan 10 mnt: ${health.dedicatedReportTriggerActive ? 'OK' : 'Off'}`
-                    : 'Klik "Aktifkan & Pasang Trigger"'}
+                    : 'Klik tombol aktivasi di atas'}
                 </p>
               </div>
 
@@ -2050,7 +2057,9 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
                   <span className="truncate">
                     {health
                       ? !health.hasWaApiKey
-                        ? 'API Key WA Kosong'
+                        ? isSuperAdmin
+                          ? 'API Key WA Kosong'
+                          : 'Koneksi WA Belum Siap'
                         : !health.hasDestination
                         ? 'Tujuan WA Kosong'
                         : 'Siap Kirim'
@@ -2071,7 +2080,7 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {autoReportConfig.lastRunStatus ||
-                    (health?.serverTimeWib ? `Server: ${health.serverTimeWib}` : 'Menunggu jadwal')}
+                    (health?.serverTimeWib ? `Waktu: ${health.serverTimeWib}` : 'Menunggu jadwal')}
                 </p>
               </div>
             </div>
@@ -2081,15 +2090,26 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <div className="space-y-1">
                   <p className="font-bold">
-                    {health.triggerError
-                      ? `Info Trigger: ${health.triggerError}`
-                      : 'Trigger otomatis belum terpasang di Google Apps Script.'}
+                    {isSuperAdmin
+                      ? health.triggerError
+                        ? `Info Trigger: ${health.triggerError}`
+                        : 'Trigger otomatis belum terpasang di Google Apps Script.'
+                      : 'Pengiriman otomatis harian belum aktif.'}
                   </p>
                   <p className="leading-relaxed">
-                    Klik tombol <strong>Aktifkan &amp; Pasang Trigger Otomatis</strong> di atas.
-                    Bila muncul kendala izin Google, buka editor Apps Script lalu jalankan fungsi{' '}
-                    <code className="font-mono font-bold">aktifkanNotifikasiOtomatis</code> 1 kali
-                    dan setujui izin (Authorize).
+                    {isSuperAdmin ? (
+                      <>
+                        Klik tombol <strong>Aktifkan &amp; Pasang Trigger Otomatis</strong> di atas.
+                        Bila muncul kendala izin Google, buka editor Apps Script lalu jalankan fungsi{' '}
+                        <code className="font-mono font-bold">aktifkanNotifikasiOtomatis</code> 1 kali
+                        dan setujui izin (Authorize).
+                      </>
+                    ) : (
+                      <>
+                        Klik tombol <strong>Aktifkan Jadwal Otomatis</strong> di atas, atau hubungi
+                        Super Admin bila pengiriman otomatis masih belum aktif.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>

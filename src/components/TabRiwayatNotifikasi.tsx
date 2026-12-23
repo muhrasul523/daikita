@@ -422,7 +422,7 @@ export const TabRiwayatNotifikasi: React.FC<TabRiwayatNotifikasiProps> = ({
         ids,
         title: customLabel || `Hapus ${count} Draf Notifikasi?`,
         description:
-          'Baris draf notifikasi yang dipilih akan dihapus permanen dari sheet Antrean_Pesan. Riwayat yang sudah berstatus Terkirim tidak akan ikut terhapus.',
+          'Draf notifikasi yang dipilih akan dihapus permanen dari daftar antrean. Riwayat yang sudah berstatus Terkirim tidak akan ikut terhapus.',
         confirmLabel: `Ya, Hapus Permanen (${count})`,
         tone: 'rose',
       });
@@ -484,7 +484,7 @@ export const TabRiwayatNotifikasi: React.FC<TabRiwayatNotifikasiProps> = ({
                 <BellRing className="h-4 w-4" />
               </span>
               <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                Riwayat Notifikasi &amp; Kontrol Draf Broadcast
+                Antrean &amp; Riwayat Notifikasi
               </h1>
             </div>
             <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 safe-wrap">

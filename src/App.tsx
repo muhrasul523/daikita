@@ -208,22 +208,29 @@ function getSavedScreenWidth(): number {
 const ADMIN_NAV_TABS: {
   key: AdminTabKey;
   label: string;
+  section: 'donasi' | 'whatsapp' | 'akses';
   icon: React.ComponentType<{ className?: string }>;
   superAdminOnly?: boolean;
 }[] = [
-  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { key: 'donatur', label: 'Donatur', icon: Users },
-  { key: 'konfirmasi', label: 'Konfirmasi', icon: Wallet },
-  { key: 'verifikasi', label: 'Verifikasi', icon: CheckSquare },
-  { key: 'mutasi', label: 'Mutasi', icon: ReceiptText },
-  { key: 'grup_wa', label: 'Grup WA', icon: MessageSquare },
-  { key: 'broadcast', label: 'Broadcast', icon: Megaphone },
-  { key: 'obrolan_wa', label: 'Obrolan WA', icon: MessagesSquare },
-  { key: 'perangkat_wa', label: 'Perangkat WA', icon: Smartphone },
-  { key: 'riwayat_notifikasi', label: 'Riwayat Notifikasi', icon: BellRing },
-  { key: 'teks_notifikasi', label: 'Teks & Notifikasi', icon: Type },
-  { key: 'akses_admin', label: 'Akses Admin', icon: UserCog, superAdminOnly: true },
+  { key: 'dashboard', label: 'Dashboard', section: 'donasi', icon: LayoutDashboard },
+  { key: 'donatur', label: 'Data Donatur', section: 'donasi', icon: Users },
+  { key: 'konfirmasi', label: 'Konfirmasi Donasi', section: 'donasi', icon: Wallet },
+  { key: 'verifikasi', label: 'Verifikasi Bukti', section: 'donasi', icon: CheckSquare },
+  { key: 'mutasi', label: 'Mutasi Donasi', section: 'donasi', icon: ReceiptText },
+  { key: 'perangkat_wa', label: 'Perangkat WA', section: 'whatsapp', icon: Smartphone },
+  { key: 'obrolan_wa', label: 'Obrolan WA', section: 'whatsapp', icon: MessagesSquare },
+  { key: 'broadcast', label: 'Broadcast WA', section: 'whatsapp', icon: Megaphone },
+  { key: 'grup_wa', label: 'Grup WA Donatur', section: 'whatsapp', icon: MessageSquare },
+  { key: 'riwayat_notifikasi', label: 'Antrean Notifikasi', section: 'whatsapp', icon: BellRing },
+  { key: 'teks_notifikasi', label: 'Format Pesan & Teks', section: 'whatsapp', icon: Type },
+  { key: 'akses_admin', label: 'Kelola Akses Admin', section: 'akses', icon: UserCog, superAdminOnly: true },
 ];
+
+const SIDEBAR_SECTION_LABELS: Record<'donasi' | 'whatsapp' | 'akses', string> = {
+  donasi: 'Donasi & Data',
+  whatsapp: 'WhatsApp & Pesan',
+  akses: 'Pengaturan Akses',
+};
 
 const WIDTH_PRESETS = [75, 85, 95, 100];
 
@@ -371,17 +378,17 @@ export default function App() {
   useEffect(() => {
     const adminPageLabels: Record<AdminTabKey, string> = {
       dashboard: 'Dashboard',
-      donatur: 'Donatur',
-      konfirmasi: 'Konfirmasi',
-      verifikasi: 'Verifikasi',
-      mutasi: 'Mutasi',
-      grup_wa: 'Grup WA',
-      broadcast: 'Broadcast',
-      obrolan_wa: 'Obrolan WA',
+      donatur: 'Data Donatur',
+      konfirmasi: 'Konfirmasi Donasi',
+      verifikasi: 'Verifikasi Bukti',
+      mutasi: 'Mutasi Donasi',
       perangkat_wa: 'Perangkat WA',
-      riwayat_notifikasi: 'Riwayat Notifikasi',
-      teks_notifikasi: 'Teks & Notifikasi',
-      akses_admin: 'Akses Admin',
+      obrolan_wa: 'Obrolan WA',
+      broadcast: 'Broadcast WA',
+      grup_wa: 'Grup WA Donatur',
+      riwayat_notifikasi: 'Antrean Notifikasi',
+      teks_notifikasi: 'Format Pesan & Teks',
+      akses_admin: 'Kelola Akses Admin',
     };
 
     const pageName =
@@ -1465,71 +1472,87 @@ export default function App() {
   // === ROUTE 3: WORKSPACE ADMIN & SUPER ADMIN (LEFT SIDEBAR MENU) ===
   const ActiveNavIcon = activeNavItem?.icon || LayoutDashboard;
 
-  const renderSidebarNavItems = (collapsed: boolean) => (
-    <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1" aria-label="Menu Utama Admin">
-      {visibleAdminTabs.map((tab) => {
-        const Icon = tab.icon;
-        const isActive = activeTab === tab.key;
-        const badgeCount =
-          tab.key === 'verifikasi'
-            ? pendingCount
-            : tab.key === 'riwayat_notifikasi'
-            ? notifPendingOrFailedCount
-            : 0;
-
-        return (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => handleSelectAdminMenu(tab.key)}
-            title={collapsed ? tab.label : undefined}
-            aria-current={isActive ? 'page' : undefined}
-            className={`group relative w-full flex items-center ${
-              collapsed ? 'justify-center px-2' : 'justify-between px-3'
-            } py-2.5 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
-              isActive
-                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-emerald-50/80 dark:hover:bg-slate-800/80 hover:text-emerald-800 dark:hover:text-white'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Icon
-                className={`h-4 w-4 shrink-0 ${
-                  isActive
-                    ? 'text-white'
-                    : 'text-slate-500 dark:text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-300'
-                }`}
-              />
-              {!collapsed && <span className="truncate">{tab.label}</span>}
-            </span>
-
-            {badgeCount > 0 && !collapsed && (
-              <span
-                className={`inline-flex min-w-[20px] h-5 items-center justify-center rounded-lg px-1.5 text-[10px] font-bold tabular-nums shrink-0 ${
-                  isActive
-                    ? 'bg-white/20 text-white'
+  const renderSidebarNavItems = (collapsed: boolean) => {
+    const sectionsOrder: ('donasi' | 'whatsapp' | 'akses')[] = ['donasi', 'whatsapp', 'akses'];
+    return (
+      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-3" aria-label="Menu Utama Admin">
+        {sectionsOrder.map((secKey) => {
+          const items = visibleAdminTabs.filter((t) => t.section === secKey);
+          if (items.length === 0) return null;
+          return (
+            <div key={secKey} className="space-y-1">
+              {!collapsed && (
+                <p className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  {SIDEBAR_SECTION_LABELS[secKey]}
+                </p>
+              )}
+              {items.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.key;
+                const badgeCount =
+                  tab.key === 'verifikasi'
+                    ? pendingCount
                     : tab.key === 'riwayat_notifikasi'
-                    ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
-                    : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
-                }`}
-              >
-                {badgeCount > 99 ? '99+' : badgeCount}
-              </span>
-            )}
+                    ? notifPendingOrFailedCount
+                    : 0;
 
-            {badgeCount > 0 && collapsed && (
-              <span
-                className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ${
-                  tab.key === 'riwayat_notifikasi' ? 'bg-rose-500' : 'bg-amber-500'
-                }`}
-                aria-hidden="true"
-              />
-            )}
-          </button>
-        );
-      })}
-    </nav>
-  );
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => handleSelectAdminMenu(tab.key)}
+                    title={collapsed ? tab.label : undefined}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`group relative w-full flex items-center ${
+                      collapsed ? 'justify-center px-2' : 'justify-between px-3'
+                    } py-2.5 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-emerald-50/80 dark:hover:bg-slate-800/80 hover:text-emerald-800 dark:hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          isActive
+                            ? 'text-white'
+                            : 'text-slate-500 dark:text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-300'
+                        }`}
+                      />
+                      {!collapsed && <span className="truncate">{tab.label}</span>}
+                    </span>
+
+                    {badgeCount > 0 && !collapsed && (
+                      <span
+                        className={`inline-flex min-w-[20px] h-5 items-center justify-center rounded-lg px-1.5 text-[10px] font-bold tabular-nums shrink-0 ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : tab.key === 'riwayat_notifikasi'
+                            ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                            : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {badgeCount > 99 ? '99+' : badgeCount}
+                      </span>
+                    )}
+
+                    {badgeCount > 0 && collapsed && (
+                      <span
+                        className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ${
+                          tab.key === 'riwayat_notifikasi' ? 'bg-rose-500' : 'bg-amber-500'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </nav>
+    );
+  };
 
   const renderBrandBlock = (collapsed: boolean) => (
     <button
@@ -2087,6 +2110,7 @@ export default function App() {
               connectionStatus={connectionStatus}
               gasUrl={gasUrl}
               adminToken={adminToken}
+              isSuperAdmin={isSuperAdmin}
               waDevices={allowedWaDevices}
               onUpdateStatusGrup={handleUpdateStatusGrup}
               onBulkUpdateStatusGrup={handleBulkUpdateStatusGrup}
@@ -2120,6 +2144,7 @@ export default function App() {
             <TabObrolanWa
               gasUrl={gasUrl}
               adminToken={adminToken}
+              isSuperAdmin={isSuperAdmin}
               config={data.config}
               donaturList={data.donatur}
               devices={allowedWaDevices}
@@ -2135,7 +2160,7 @@ export default function App() {
               adminRole={adminSession.admin.role}
               allowedWaSessions={adminSession.admin.allowedWaSessions}
               config={data.config}
-              devices={allowedWaDevices}
+              devices={waDevices}
               devicesMeta={waDevicesMeta}
               isLoadingDevices={isLoadingWaDevices}
               onRefreshDevices={refreshWaDevices}
@@ -2160,6 +2185,7 @@ export default function App() {
             <TabTeksNotifikasi
               config={data.config}
               isLoading={isLoadingAdmin}
+              isSuperAdmin={isSuperAdmin}
               connectionStatus={connectionStatus}
               onSaveAppTextsAndNotif={handleSaveAppTextsAndNotif}
               onSyncAutoReportTrigger={handleSyncAutoReportTrigger}

@@ -8,9 +8,13 @@ export type AdminTabKey =
   | 'dashboard'
   | 'grup_wa'
   | 'broadcast'
+  | 'perangkat_wa'
+  | 'obrolan_wa'
   | 'riwayat_notifikasi'
   | 'teks_notifikasi'
   | 'akses_admin';
+
+export type WaProviderType = 'rechat' | 'wagate';
 
 export type TabKey = AdminTabKey | 'pendaftaran';
 
@@ -34,6 +38,10 @@ export interface AdminAkses {
   role: AdminRole;
   status: StatusAktif;
   catatan: string;
+  /** Kosong / undefined = ikuti pengaturan menu default Admin dari Super Admin */
+  allowedMenus?: AdminTabKey[];
+  /** Kosong / undefined = semua perangkat WA yang terhubung */
+  allowedWaSessions?: string[];
 }
 
 export interface AdminSessionUser {
@@ -41,6 +49,8 @@ export interface AdminSessionUser {
   nama: string;
   role: AdminRole;
   loginAt?: string;
+  allowedMenus?: AdminTabKey[];
+  allowedWaSessions?: string[];
 }
 
 export interface AdminSession {
@@ -55,6 +65,8 @@ export interface SaveAdminAksesPayload {
   role: AdminRole;
   status: StatusAktif;
   catatan?: string;
+  allowedMenus?: AdminTabKey[];
+  allowedWaSessions?: string[];
 }
 
 export interface PublicBootstrapData {
@@ -155,8 +167,18 @@ export interface LembagaConfig {
   catatanPembayaran: string;
   infoRekening: RekeningInfo[];
   enableWaNotif: boolean;
+  /** Provider gateway WA aktif: 'rechat' (lama) atau 'wagate' (wa.wadahdigital.web.id) */
+  waProvider?: WaProviderType;
   waEndpointUrl: string;
   waApiKey: string;
+  /** Konfigurasi WAGate (token hanya dikirim ke Super Admin, tidak pernah ke publik/Admin) */
+  wagateBaseUrl?: string;
+  wagateApiToken?: string;
+  wagateDefaultSessionId?: string;
+  /** Penanda aman (non-rahasia) bahwa token WAGate sudah siap di server */
+  wagateConfigured?: boolean;
+  /** Daftar menu default yang diizinkan untuk role Admin (diatur Super Admin) */
+  adminDefaultMenus?: AdminTabKey[];
   /** Template WA Pesan 1 (Notifikasi Awal Pendaftaran) */
   waTemplates: string[];
   /** Template WA Pesan 2 (Arahan Save Nomor, dikirim delay 1 menit setelah daftar) */
@@ -310,6 +332,7 @@ export interface ScheduledMessageItem {
   status: QueueStatus;
   keteranganHasil: string;
   waktuTerkirim: string;
+  sessionId?: string;
 }
 
 export interface JapriStatEntry {
@@ -412,8 +435,13 @@ export interface SavePengaturanPayload {
   catatanPembayaran: string;
   infoRekening: RekeningInfo[];
   enableWaNotif: boolean;
+  waProvider?: WaProviderType;
   waEndpointUrl: string;
   waApiKey: string;
+  wagateBaseUrl?: string;
+  wagateApiToken?: string;
+  wagateDefaultSessionId?: string;
+  adminDefaultMenus?: AdminTabKey[];
   waTemplates: string[];
   waFollowupTemplates: string[];
   waFollowupDelaySec: number;
@@ -461,6 +489,8 @@ export interface SendBroadcastSinglePayload {
   sendEmailReminder?: boolean;
   emailSubject?: string;
   emailBody?: string;
+  /** ID perangkat WA WAGate (opsional; fallback ke default session jika kosong) */
+  sessionId?: string;
 }
 
 export interface UploadFlyerPayload {
@@ -484,6 +514,8 @@ export interface ScheduleBroadcastItemPayload {
   mediaUrl?: string;
   jadwalKirim: string; // YYYY-MM-DD HH:mm:ss
   jenisPesan: string;
+  /** ID perangkat WA WAGate (opsional) */
+  sessionId?: string;
 }
 
 export interface SendAdminGroupReportPayload {
@@ -497,6 +529,7 @@ export interface SendAdminGroupReportPayload {
   imageBase64?: string;
   imageMimeType?: string;
   fileName?: string;
+  sessionId?: string;
 }
 
 export interface SendAdminGroupReportResult {
@@ -511,7 +544,7 @@ export interface SendAdminGroupReportResult {
 export type PageSizeOption = 10 | 20 | 25 | 50 | 100 | 500 | 'all';
 
 export interface SyncGroupMembersResult {
-  source: 'rechat_api' | 'scrab_import' | 'local';
+  source: 'rechat_api' | 'wagate_api' | 'scrab_import' | 'local';
   totalExtracted: number;
   matchedDonors: number;
   newlyJoined: number;
@@ -519,6 +552,71 @@ export interface SyncGroupMembersResult {
   alreadyJoined: number;
   updatedJoinedIds: string[];
   updatedNotJoinedIds: string[];
+}
+
+export interface WAGateDevice {
+  sessionId: string;
+  deviceName: string;
+  phoneNumber: string | null;
+  status: string; // 'connected' | 'qr_ready' | 'pairing_ready' | 'connecting' | 'disconnected'
+  webhookUrl?: string;
+  deviceToken?: string;
+  hasQr?: boolean;
+  qrCode?: string | null;
+  pairingCode?: string | null;
+  updatedAt?: string;
+}
+
+export interface WAGateDevicesMeta {
+  totalDevices: number;
+  maxDevices: number;
+  canCreateDevice: boolean;
+}
+
+export interface WAGateGroup {
+  id: string;
+  subject: string;
+  size: number;
+  desc?: string;
+}
+
+export interface WAGateWebhookAppEntry {
+  id: number;
+  appName: string;
+  sessionId: string;
+  scope?: string;
+  webhookUrl: string;
+  isActive: boolean;
+  tokenPreview?: string;
+}
+
+export interface WAGateWebhookListResult {
+  multiWebhookSupported: boolean;
+  totalActiveWebhookUrls: number;
+  deviceWebhooks: Array<{
+    sessionId: string;
+    deviceName: string;
+    webhookUrl: string;
+  }>;
+  appWebhooks: WAGateWebhookAppEntry[];
+}
+
+export interface WaChatMessage {
+  idPesan: string;
+  messageId: string;
+  sessionId: string;
+  deviceName: string;
+  chatJid: string;
+  noWa: string;
+  contactName: string;
+  isGroup: boolean;
+  direction: 'in' | 'out';
+  msgType: string;
+  text: string;
+  mediaUrl?: string;
+  waktu: string;
+  sentBy?: string;
+  status?: string;
 }
 
 export interface ApiResult<T = unknown> {

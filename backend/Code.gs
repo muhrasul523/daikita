@@ -53,12 +53,36 @@ const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_SHORT_SEC = 300; // 5 menit setelah 5x gagal
 const LOGIN_LOCKOUT_LONG_SEC = 900; // 15 menit setelah 10x gagal
 const SECRET_PROP_WA_API_KEY = 'WA_API_KEY';
+const SECRET_PROP_WAGATE_TOKEN = 'WAGATE_API_TOKEN';
 const SECRET_PROP_WEBHOOK_SECRET = 'WEBHOOK_SECRET';
 const SECRET_PROP_SUPER_ADMIN_HASH = 'SUPER_ADMIN_CODE_HASH';
 
 const DEFAULT_WA_ENDPOINT = 'https://www.rechat.id/api/v1/messages';
-// JANGAN simpan API Key langsung di source code! Isi melalui Script Properties (WA_API_KEY) atau menu Pengaturan Super Admin.
+// JANGAN simpan API Key langsung di source code! Isi melalui Script Properties (WA_API_KEY / WAGATE_API_TOKEN) atau menu Pengaturan Super Admin.
 const DEFAULT_WA_API_KEY = '';
+const DEFAULT_WAGATE_BASE_URL = 'https://api.wa.wadahdigital.web.id';
+const DEFAULT_ADMIN_MENUS_SERVER = [
+  'dashboard',
+  'transaksi',
+  'donatur',
+  'rekap',
+  'broadcast',
+  'riwayat_notif',
+  'grup_wa',
+  'teks_notif'
+];
+const VALID_ADMIN_MENU_KEYS_SERVER = [
+  'dashboard',
+  'transaksi',
+  'donatur',
+  'rekap',
+  'broadcast',
+  'riwayat_notif',
+  'grup_wa',
+  'perangkat_wa',
+  'obrolan_wa',
+  'teks_notif'
+];
 const DEFAULT_CALL_CENTER_LABEL = 'Call Center Admin DAIKITA';
 const DEFAULT_CALL_CENTER_WA = '6281243086241';
 
@@ -211,7 +235,8 @@ const SHEET_NAMES = {
   AKSES_ADMIN: 'Akses_Admin',
   PENGATURAN: 'Pengaturan',
   ANTREAN: 'Antrean_Pesan',
-  ARSIP_LAPORAN: 'Arsip_Laporan_Dashboard'
+  ARSIP_LAPORAN: 'Arsip_Laporan_Dashboard',
+  OBROLAN_WA: 'Obrolan_WA'
 };
 
 const HEADERS = {
@@ -274,7 +299,9 @@ const HEADERS = {
     'Nama',
     'Role',
     'Status',
-    'Catatan'
+    'Catatan',
+    'Menu_Akses',
+    'Perangkat_WA'
   ],
   Pengaturan: [
     'Kunci',
@@ -292,7 +319,8 @@ const HEADERS = {
     'Media_Url',
     'Status',
     'Keterangan_Hasil',
-    'Waktu_Terkirim'
+    'Waktu_Terkirim',
+    'Session_ID'
   ],
   Arsip_Laporan_Dashboard: [
     'ID_Laporan',
@@ -304,6 +332,23 @@ const HEADERS = {
     'Dikirim_Oleh',
     'Status_Kirim',
     'Keterangan_Hasil'
+  ],
+  Obrolan_WA: [
+    'ID_Pesan',
+    'Message_ID',
+    'Session_ID',
+    'Nama_Perangkat',
+    'Chat_JID',
+    'No_WA',
+    'Nama_Kontak',
+    'Is_Group',
+    'Arah',
+    'Tipe_Pesan',
+    'Isi_Pesan',
+    'Media_Url',
+    'Waktu',
+    'Dikirim_Oleh',
+    'Status'
   ]
 };
 
@@ -415,13 +460,15 @@ function setupDatabase() {
   });
 
   const aksesAdminSheet = ensureSheetWithHeaders_(ss, SHEET_NAMES.AKSES_ADMIN, HEADERS.Akses_Admin, {
-    textHeaders: ['No_WA', 'Role', 'Status'],
+    textHeaders: ['No_WA', 'Role', 'Status', 'Menu_Akses', 'Perangkat_WA'],
     widthByHeader: {
       No_WA: 165,
       Nama: 220,
       Role: 140,
       Status: 120,
-      Catatan: 260
+      Catatan: 240,
+      Menu_Akses: 260,
+      Perangkat_WA: 220
     }
   });
 
@@ -496,7 +543,8 @@ function setupDatabase() {
       'ID_Donatur',
       'No_WA',
       'Status',
-      'Waktu_Terkirim'
+      'Waktu_Terkirim',
+      'Session_ID'
     ],
     widthByHeader: {
       ID_Antrean: 160,
@@ -510,7 +558,8 @@ function setupDatabase() {
       Media_Url: 220,
       Status: 115,
       Keterangan_Hasil: 230,
-      Waktu_Terkirim: 160
+      Waktu_Terkirim: 160,
+      Session_ID: 185
     }
   });
 
@@ -526,6 +575,27 @@ function setupDatabase() {
       Dikirim_Oleh: 170,
       Status_Kirim: 115,
       Keterangan_Hasil: 280
+    }
+  });
+
+  ensureSheetWithHeaders_(ss, SHEET_NAMES.OBROLAN_WA, HEADERS.Obrolan_WA, {
+    textHeaders: HEADERS.Obrolan_WA,
+    widthByHeader: {
+      ID_Pesan: 165,
+      Message_ID: 185,
+      Session_ID: 175,
+      Nama_Perangkat: 170,
+      Chat_JID: 210,
+      No_WA: 155,
+      Nama_Kontak: 195,
+      Is_Group: 90,
+      Arah: 85,
+      Tipe_Pesan: 110,
+      Isi_Pesan: 380,
+      Media_Url: 220,
+      Waktu: 165,
+      Dikirim_Oleh: 160,
+      Status: 115
     }
   });
 
@@ -684,7 +754,7 @@ function getAutoReportHealth_(configObj) {
     recurringTriggerActive: recurringActive,
     dedicatedReportTriggerActive: dedicatedActive,
     triggerCount: (recurringActive ? 1 : 0) + (dedicatedActive ? 1 : 0),
-    hasWaApiKey: Boolean(String(cfg.waApiKey || '').trim()),
+    hasWaApiKey: hasActiveWaCredentials_(cfg),
     hasDestination: Boolean(destCheck.valid),
     effectiveDestinationLabel: destCheck.valid
       ? (autoCfg.targetLabel || (destCheck.kind === 'group' ? (cfg.adminWaGroupName || 'Grup WA Admin Utama') : destCheck.destination))
@@ -868,6 +938,92 @@ function getEffectiveWaApiKey_(sheetWaApiKey) {
   const fromProp = getScriptSecret_(SECRET_PROP_WA_API_KEY);
   if (fromProp) return fromProp;
   return String(sheetWaApiKey || '').trim();
+}
+
+function getEffectiveWAGateToken_(sheetToken) {
+  const fromProp = getScriptSecret_(SECRET_PROP_WAGATE_TOKEN);
+  if (fromProp) return fromProp;
+  return String(sheetToken || '').trim();
+}
+
+function hasActiveWaCredentials_(config) {
+  if (!config) return false;
+  if (config.waProvider === 'wagate') {
+    return Boolean(String(config.wagateApiToken || '').trim());
+  }
+  return Boolean(String(config.waApiKey || '').trim());
+}
+
+function isValidWAGateSessionId_(sessionId) {
+  const s = String(sessionId || '').trim();
+  return /^[a-zA-Z0-9_-]{3,80}$/.test(s);
+}
+
+function parseCsvOrJsonStringList_(rawVal, allowedSet) {
+  if (!rawVal) return [];
+  let list = [];
+  if (Array.isArray(rawVal)) {
+    list = rawVal;
+  } else {
+    const str = String(rawVal || '').trim();
+    if (!str) return [];
+    if (str.charAt(0) === '[') {
+      try {
+        const parsed = JSON.parse(str);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch (e) {
+        list = str.split(',');
+      }
+    } else {
+      list = str.split(',');
+    }
+  }
+  const out = [];
+  const seen = {};
+  for (let i = 0; i < list.length; i++) {
+    const item = String(list[i] || '').trim();
+    if (!item) continue;
+    if (allowedSet && allowedSet.indexOf(item) === -1) continue;
+    if (seen[item]) continue;
+    seen[item] = true;
+    out.push(item);
+  }
+  return out;
+}
+
+function getEffectiveAdminMenus_(adminUser, config) {
+  if (adminUser && adminUser.role === 'Super Admin') {
+    return VALID_ADMIN_MENU_KEYS_SERVER.concat(['akses_admin']);
+  }
+  if (adminUser && Array.isArray(adminUser.allowedMenus) && adminUser.allowedMenus.length > 0) {
+    return adminUser.allowedMenus.filter(function (k) {
+      return VALID_ADMIN_MENU_KEYS_SERVER.indexOf(k) !== -1;
+    });
+  }
+  const cfgMenus =
+    config && Array.isArray(config.adminDefaultMenus) && config.adminDefaultMenus.length > 0
+      ? config.adminDefaultMenus.filter(function (k) {
+          return VALID_ADMIN_MENU_KEYS_SERVER.indexOf(k) !== -1;
+        })
+      : DEFAULT_ADMIN_MENUS_SERVER;
+  return cfgMenus.length > 0 ? cfgMenus : DEFAULT_ADMIN_MENUS_SERVER;
+}
+
+function isMenuAllowedForAdmin_(adminUser, config, menuKey) {
+  if (!adminUser) return false;
+  if (adminUser.role === 'Super Admin') return true;
+  const allowed = getEffectiveAdminMenus_(adminUser, config);
+  return allowed.indexOf(menuKey) !== -1;
+}
+
+function isSessionAllowedForAdmin_(adminUser, sessionId) {
+  if (!adminUser) return false;
+  if (adminUser.role === 'Super Admin') return true;
+  const cleanSession = String(sessionId || '').trim();
+  if (!cleanSession) return true;
+  const allowedList = Array.isArray(adminUser.allowedWaSessions) ? adminUser.allowedWaSessions : [];
+  if (allowedList.length === 0) return true;
+  return allowedList.indexOf(cleanSession) !== -1;
 }
 
 function constantTimeEqual_(a, b) {
@@ -1168,9 +1324,11 @@ function sanitizeConfigForRole_(configObj, adminUser) {
   const safeConfig = Object.assign({}, configObj || {});
   const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
   safeConfig.autoReportHealth = getAutoReportHealth_(configObj);
+  safeConfig.wagateConfigured = Boolean(String(configObj && configObj.wagateApiToken ? configObj.wagateApiToken : '').trim());
   if (!isSuperAdmin) {
     safeConfig.waApiKey = '';
     safeConfig.waEndpointUrl = '';
+    safeConfig.wagateApiToken = '';
     safeConfig.adminWaGroupId = '';
     safeConfig.adminWaGroupLink = '';
   }
@@ -1243,6 +1401,16 @@ function doPost(e) {
   try {
     const payload = parseRequestBody_(e);
     const action = String(payload.action || '').trim();
+
+    // Deteksi Webhook masuk dari WAGate (POST JSON dengan field event: "message.received" atau "webhook.test")
+    if (
+      !action &&
+      payload &&
+      (payload.event === 'webhook.test' ||
+        (payload.event === 'message.received' && payload.sessionId))
+    ) {
+      return jsonResponse_(handleWAGateWebhook_(payload, e));
+    }
 
     // Deteksi Webhook masuk dari ReChat (POST JSON tanpa field "action")
     if (
@@ -1323,6 +1491,63 @@ function doPost(e) {
       return jsonResponse_(handleRunAutoReportNow_(payload, auth.admin));
     }
 
+    // Aksi proxy WAGate & Obrolan WA (read/proxy ringan tanpa lock tulis spreadsheet)
+    if (action === 'wagateListDevices') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateListDevices_(payload, auth.admin));
+    }
+    if (action === 'wagateStartSession') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateStartSession_(payload, auth.admin));
+    }
+    if (action === 'wagateSessionStatus') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateSessionStatus_(payload, auth.admin));
+    }
+    if (action === 'wagateLogoutSession') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateLogoutSession_(payload, auth.admin));
+    }
+    if (action === 'wagateDeleteSession') {
+      const auth = requireAdminRole_(payload.adminToken, 'Super Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateDeleteSession_(payload, auth.admin));
+    }
+    if (action === 'wagateListGroups') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateListGroups_(payload, auth.admin));
+    }
+    if (action === 'wagateListWebhooks') {
+      const auth = requireAdminRole_(payload.adminToken, 'Super Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateListWebhooks_(payload));
+    }
+    if (action === 'wagateRegisterWebhook') {
+      const auth = requireAdminRole_(payload.adminToken, 'Super Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateRegisterWebhook_(payload));
+    }
+    if (action === 'wagateTestWebhook') {
+      const auth = requireAdminRole_(payload.adminToken, 'Super Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateTestWebhook_(payload));
+    }
+    if (action === 'wagateDeleteWebhook') {
+      const auth = requireAdminRole_(payload.adminToken, 'Super Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateDeleteWebhook_(payload));
+    }
+    if (action === 'wagateGetChats') {
+      const auth = requireAdminRole_(payload.adminToken, 'Admin');
+      if (!auth.ok) return jsonResponse_(auth.response);
+      return jsonResponse_(handleWAGateGetChats_(payload, auth.admin));
+    }
+
     // Validasi hak akses SEBELUM mengambil lock tulis
     const adminOnlyActions = {
       verifikasiTransaksi: true,
@@ -1340,11 +1565,13 @@ function doPost(e) {
       saveInviteTemplates: true,
       saveReportSettings: true,
       saveAppTextsAndNotif: true,
-      syncAutoReportTrigger: true
+      syncAutoReportTrigger: true,
+      wagateSendChat: true
     };
 
     const superAdminOnlyActions = {
       savePengaturan: true,
+      saveWaGatewaySettings: true,
       testNotification: true,
       saveAdminAkses: true,
       deleteAdminAkses: true
@@ -1430,10 +1657,13 @@ function doPost(e) {
         result = handleBulkUpdateStatusGrupDonatur_(payload);
         break;
       case 'syncGroupMembers':
-        result = handleSyncGroupMembers_(payload);
+        result = handleSyncGroupMembers_(payload, verifiedAdmin);
         break;
       case 'savePengaturan':
         result = handleSavePengaturan_(payload);
+        break;
+      case 'saveWaGatewaySettings':
+        result = handleSaveWaGatewaySettings_(payload, verifiedAdmin);
         break;
       case 'saveAdminAkses':
         result = handleSaveAdminAkses_(payload);
@@ -1445,10 +1675,10 @@ function doPost(e) {
         result = handleTestNotification_(payload);
         break;
       case 'sendBroadcastSingle':
-        result = handleSendBroadcastSingle_(payload);
+        result = handleSendBroadcastSingle_(payload, verifiedAdmin);
         break;
       case 'scheduleBroadcast':
-        result = handleScheduleBroadcast_(payload);
+        result = handleScheduleBroadcast_(payload, verifiedAdmin);
         break;
       case 'processQueue':
         result = handleProcessQueueNow_();
@@ -1473,6 +1703,9 @@ function doPost(e) {
         break;
       case 'syncAutoReportTrigger':
         result = handleSyncAutoReportTrigger_(payload, verifiedAdmin);
+        break;
+      case 'wagateSendChat':
+        result = handleWAGateSendChat_(payload, verifiedAdmin);
         break;
       default:
         return jsonResponse_({
@@ -1537,8 +1770,13 @@ function buildDefaultSettingsMap_() {
     catatanPembayaran: 'Penyaluran donasi tetap Dakwah Pelosok hanya melalui rekening resmi atau QRIS lembaga.',
     infoRekening: JSON.stringify(INFO_REKENING_DEFAULT),
     enableWaNotif: 'true',
+    waProvider: 'rechat',
     waEndpointUrl: DEFAULT_WA_ENDPOINT,
     waApiKey: DEFAULT_WA_API_KEY,
+    wagateBaseUrl: DEFAULT_WAGATE_BASE_URL,
+    wagateApiToken: '',
+    wagateDefaultSessionId: '',
+    adminDefaultMenus: JSON.stringify(DEFAULT_ADMIN_MENUS_SERVER),
     waTemplates: JSON.stringify(DEFAULT_WA_TEMPLATES),
     waFollowupTemplates: JSON.stringify(DEFAULT_WA_FOLLOWUP_TEMPLATES),
     waFollowupDelaySec: '60',
@@ -1652,6 +1890,15 @@ function loadConfigObject_(ss) {
     candidateWaEndpoint && isSafeExternalHttpUrl_(candidateWaEndpoint, { requireHttps: true, blockPrivateHosts: true })
       ? candidateWaEndpoint
       : DEFAULT_WA_ENDPOINT;
+  const effectiveWAGateToken = getEffectiveWAGateToken_(rawMap.wagateApiToken);
+  const candidateWAGateUrl = String(rawMap.wagateBaseUrl || '').trim().replace(/\/+$/, '');
+  const effectiveWAGateUrl =
+    candidateWAGateUrl && isSafeExternalHttpUrl_(candidateWAGateUrl, { requireHttps: true, blockPrivateHosts: true })
+      ? candidateWAGateUrl
+      : DEFAULT_WAGATE_BASE_URL;
+  const effectiveWaProvider = String(rawMap.waProvider || '').trim().toLowerCase() === 'wagate' ? 'wagate' : 'rechat';
+  const effectiveWAGateDefaultSession = String(rawMap.wagateDefaultSessionId || '').trim();
+  const parsedAdminDefaultMenus = parseCsvOrJsonStringList_(rawMap.adminDefaultMenus, VALID_ADMIN_MENU_KEYS_SERVER);
   const effectiveEmailAlias = String(rawMap.emailSenderAlias || '').trim() || DEFAULT_EMAIL_ALIAS;
   const effectiveEmailName = String(rawMap.emailSenderName || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
   const delayNum = parseNumber_(rawMap.waFollowupDelaySec);
@@ -1679,8 +1926,14 @@ function loadConfigObject_(ss) {
     catatanPembayaran: sanitizeLegacyBrandText_(rawMap.catatanPembayaran || ''),
     infoRekening: parsedRekening,
     enableWaNotif: String(rawMap.enableWaNotif || 'true').toLowerCase() !== 'false',
+    waProvider: effectiveWaProvider,
     waEndpointUrl: effectiveWaEndpoint,
     waApiKey: effectiveWaKey,
+    wagateBaseUrl: effectiveWAGateUrl,
+    wagateApiToken: effectiveWAGateToken,
+    wagateDefaultSessionId: effectiveWAGateDefaultSession,
+    wagateConfigured: Boolean(effectiveWAGateToken),
+    adminDefaultMenus: parsedAdminDefaultMenus.length > 0 ? parsedAdminDefaultMenus : DEFAULT_ADMIN_MENUS_SERVER,
     waTemplates: parsedWaTemplates,
     waFollowupTemplates: parsedWaFollowupTemplates,
     waFollowupDelaySec: delayNum >= 15 && delayNum <= 600 ? delayNum : 60,
@@ -1934,6 +2187,35 @@ function handleSavePengaturan_(payload) {
   }
 
   const rawSavedWaKey = String(payload.waApiKey !== undefined ? payload.waApiKey : current.waApiKey).trim();
+  const nextWaProvider =
+    payload.waProvider !== undefined
+      ? (String(payload.waProvider).trim().toLowerCase() === 'wagate' ? 'wagate' : 'rechat')
+      : current.waProvider || 'rechat';
+  const candidateWAGateUrl = String(
+    payload.wagateBaseUrl !== undefined ? payload.wagateBaseUrl : current.wagateBaseUrl
+  ).trim().replace(/\/+$/, '') || DEFAULT_WAGATE_BASE_URL;
+  if (!isSafeExternalHttpUrl_(candidateWAGateUrl, { requireHttps: true, blockPrivateHosts: true })) {
+    return {
+      status: 'error',
+      message: 'URL Server WAGate tidak valid. Wajib menggunakan HTTPS ke alamat publik yang sah.'
+    };
+  }
+  const rawSavedWAGateToken = String(
+    payload.wagateApiToken !== undefined ? payload.wagateApiToken : current.wagateApiToken
+  ).trim();
+  const rawSavedWAGateSession = String(
+    payload.wagateDefaultSessionId !== undefined ? payload.wagateDefaultSessionId : current.wagateDefaultSessionId
+  ).trim();
+  if (rawSavedWAGateSession && !isValidWAGateSessionId_(rawSavedWAGateSession)) {
+    return {
+      status: 'error',
+      message: 'Format ID Perangkat Default WAGate tidak valid (gunakan huruf, angka, tanda _ atau -).'
+    };
+  }
+  const nextAdminDefaultMenus =
+    Array.isArray(payload.adminDefaultMenus)
+      ? parseCsvOrJsonStringList_(payload.adminDefaultMenus, VALID_ADMIN_MENU_KEYS_SERVER)
+      : current.adminDefaultMenus || DEFAULT_ADMIN_MENUS_SERVER;
 
   const updatedMap = {
     namaLembaga: sanitizeLegacyBrandText_(payload.namaLembaga || current.namaLembaga) || NAMA_LEMBAGA,
@@ -1962,8 +2244,13 @@ function handleSavePengaturan_(payload) {
     ),
     infoRekening: JSON.stringify(rekeningInput.length > 0 ? rekeningInput : current.infoRekening),
     enableWaNotif: payload.enableWaNotif === false ? 'false' : 'true',
+    waProvider: nextWaProvider,
     waEndpointUrl: candidateEndpoint,
     waApiKey: rawSavedWaKey,
+    wagateBaseUrl: candidateWAGateUrl,
+    wagateApiToken: rawSavedWAGateToken,
+    wagateDefaultSessionId: rawSavedWAGateSession,
+    adminDefaultMenus: JSON.stringify(nextAdminDefaultMenus.length > 0 ? nextAdminDefaultMenus : DEFAULT_ADMIN_MENUS_SERVER),
     waTemplates: JSON.stringify(waTemplatesInput.length > 0 ? waTemplatesInput : current.waTemplates),
     waFollowupTemplates: JSON.stringify(waFollowupInput.length > 0 ? waFollowupInput : current.waFollowupTemplates),
     waFollowupDelaySec: String(safeDelay),
@@ -2465,12 +2752,18 @@ function readAdminAksesList_(ss) {
   if (!sheet) return [];
   return readSheetAsObjects_(sheet).map(function (row) {
     const role = normalizeAdminRole_(row.Role);
+    const allowedMenus = parseCsvOrJsonStringList_(row.Menu_Akses, VALID_ADMIN_MENU_KEYS_SERVER);
+    const allowedWaSessions = parseCsvOrJsonStringList_(row.Perangkat_WA, null).filter(function (s) {
+      return isValidWAGateSessionId_(s);
+    });
     return {
       noWa: normalizeAdminIdentifier_(row.No_WA, role),
       nama: String(row.Nama || '').trim(),
       role: role,
       status: normalizeStatusAktif_(row.Status),
-      catatan: String(row.Catatan || '').trim()
+      catatan: String(row.Catatan || '').trim(),
+      allowedMenus: allowedMenus.length > 0 ? allowedMenus : undefined,
+      allowedWaSessions: allowedWaSessions.length > 0 ? allowedWaSessions : undefined
     };
   }).filter(function (item) {
     return item.noWa !== '';
@@ -2488,7 +2781,9 @@ function createAdminSession_(adminEntry) {
     role: adminEntry.role,
     loginAt: formatTimestamp_(new Date(nowMs)),
     expiresAtMs: expiresAtMs,
-    fromPropHash: Boolean(adminEntry.fromPropHash)
+    fromPropHash: Boolean(adminEntry.fromPropHash),
+    allowedMenus: Array.isArray(adminEntry.allowedMenus) ? adminEntry.allowedMenus : undefined,
+    allowedWaSessions: Array.isArray(adminEntry.allowedWaSessions) ? adminEntry.allowedWaSessions : undefined
   };
   CacheService.getScriptCache().put('ADM_SESS_' + token, JSON.stringify(sessionObj), ADMIN_SESSION_TTL_SEC);
   return {
@@ -2498,7 +2793,9 @@ function createAdminSession_(adminEntry) {
       noWa: sessionObj.noWa,
       nama: sessionObj.nama,
       role: sessionObj.role,
-      loginAt: sessionObj.loginAt
+      loginAt: sessionObj.loginAt,
+      allowedMenus: sessionObj.allowedMenus,
+      allowedWaSessions: sessionObj.allowedWaSessions
     }
   };
 }
@@ -2551,7 +2848,7 @@ function verifyAdminSession_(token) {
     };
   }
 
-  // Verifikasi ulang ke sheet Akses_Admin agar pencabutan/ubah role berlaku langsung
+  // Verifikasi ulang ke sheet Akses_Admin agar pencabutan/ubah role/menu/perangkat berlaku langsung
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const list = readAdminAksesList_(ss);
   const matched = list.find(function (item) {
@@ -2566,7 +2863,9 @@ function verifyAdminSession_(token) {
     noWa: matched.noWa,
     nama: matched.nama || parsed.nama,
     role: matched.role,
-    loginAt: parsed.loginAt || ''
+    loginAt: parsed.loginAt || '',
+    allowedMenus: matched.allowedMenus,
+    allowedWaSessions: matched.allowedWaSessions
   };
 }
 
@@ -2793,8 +3092,14 @@ function getPublicConfig_() {
     catatanPembayaran: fullCfg.catatanPembayaran,
     infoRekening: fullCfg.infoRekening,
     enableWaNotif: false,
+    waProvider: 'rechat',
     waEndpointUrl: '',
     waApiKey: '',
+    wagateBaseUrl: '',
+    wagateApiToken: '',
+    wagateDefaultSessionId: '',
+    wagateConfigured: false,
+    adminDefaultMenus: [],
     waTemplates: [],
     waFollowupTemplates: [],
     waFollowupDelaySec: fullCfg.waFollowupDelaySec,
@@ -3240,6 +3545,7 @@ function readAntreanList_(ss) {
       status: String(row.Status || 'Menunggu').trim(),
       keteranganHasil: String(row.Keterangan_Hasil || '').trim(),
       waktuTerkirim: formatCellDateString_(row.Waktu_Terkirim),
+      sessionId: String(row.Session_ID || '').trim() || undefined,
       _rowOrder: i
     });
   }
@@ -3651,8 +3957,8 @@ function handleTestNotification_(payload) {
     if (!targetGroupId) {
       return { status: 'error', message: 'ID Grup WA Admin (format xxxx@g.us) belum diisi di Pengaturan.' };
     }
-    if (!config.waApiKey) {
-      return { status: 'error', message: 'API Key nomor WA belum diisi di Pengaturan.' };
+    if (!hasActiveWaCredentials_(config)) {
+      return { status: 'error', message: 'Kredensial gateway WhatsApp (ReChat API Key / Token WAGate) belum diisi di Pengaturan.' };
     }
     const testMsg =
       '*[TES NOTIFIKASI GRUP ADMIN — ' + (config.namaLembaga || NAMA_LEMBAGA) + ']*\n\n' +
@@ -3931,8 +4237,8 @@ function sendDonorNotifications_(donatur, config, options) {
     result.wa.detail = 'Notifikasi WA otomatis sedang dinonaktifkan di Pengaturan.';
   } else if (!donatur.noWa) {
     result.wa.detail = 'Nomor WA donatur kosong.';
-  } else if (!config.waApiKey) {
-    result.wa.detail = 'API Key perangkat WA belum diisi di Pengaturan.';
+  } else if (!hasActiveWaCredentials_(config)) {
+    result.wa.detail = 'Kredensial gateway WA (ReChat / WAGate) belum diisi di Pengaturan.';
   } else if (messageType === 'followup') {
     const fList = Array.isArray(config.waFollowupTemplates) && config.waFollowupTemplates.length > 0
       ? config.waFollowupTemplates
@@ -4033,7 +4339,10 @@ function trimCaptionSafe_(text, maxLen) {
   return s.substring(0, Math.max(0, limit - 3)).trim() + '...';
 }
 
-function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption, singleMessageOnly) {
+function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption, singleMessageOnly, overrideSessionId) {
+  if (config && config.waProvider === 'wagate') {
+    return sendWaViaWAGate_(toNumber, messageText, config, mediaUrl, mediaCaption, singleMessageOnly, overrideSessionId);
+  }
   try {
     let endpoint = String(config.waEndpointUrl || DEFAULT_WA_ENDPOINT).trim();
     const apiKey = String(config.waApiKey || '').trim();
@@ -4249,7 +4558,10 @@ function sendWaViaRechat_(toNumber, messageText, config, mediaUrl, mediaCaption,
   }
 }
 
-function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl) {
+function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl, overrideSessionId) {
+  if (config && config.waProvider === 'wagate') {
+    return sendWaGroupViaWAGate_(groupId, messageText, config, mediaUrl, overrideSessionId, false);
+  }
   try {
     const cleanGroupId = String(groupId || '').trim();
     if (!cleanGroupId) {
@@ -4416,15 +4728,15 @@ function sendWaGroupViaRechat_(groupId, messageText, config, mediaUrl) {
   }
 }
 
-function sendWaToTarget_(destination, messageText, config, mediaUrl) {
+function sendWaToTarget_(destination, messageText, config, mediaUrl, overrideSessionId) {
   const destCheck = normalizeWaDestinationServer_(destination);
   if (!destCheck.valid) {
     return { attempted: false, ok: false, detail: destCheck.error || 'Tujuan WhatsApp tidak valid.' };
   }
   if (destCheck.kind === 'group') {
-    return sendWaGroupViaRechat_(destCheck.destination, messageText, config, mediaUrl);
+    return sendWaGroupViaRechat_(destCheck.destination, messageText, config, mediaUrl, overrideSessionId);
   }
-  return sendWaViaRechat_(destCheck.destination, messageText, config, mediaUrl, '', true);
+  return sendWaViaRechat_(destCheck.destination, messageText, config, mediaUrl, '', true, overrideSessionId);
 }
 
 function handleSendAdminGroupReport_(payload, adminUser) {
@@ -4463,10 +4775,10 @@ function handleSendAdminGroupReport_(payload, adminUser) {
   }
   const targetLabel = sanitizeLegacyBrandText_(payload.targetLabel || (targetCheck.kind === 'group' ? (config.adminWaGroupName || 'Grup WA') : targetCheck.destination)).substring(0, 90);
 
-  if (!config.waApiKey) {
+  if (!hasActiveWaCredentials_(config)) {
     return {
       status: 'error',
-      message: 'API Key nomor WhatsApp belum diatur di menu Pengaturan.'
+      message: 'Kredensial gateway WhatsApp (ReChat / WAGate) belum diatur di menu Pengaturan.'
     };
   }
 
@@ -4818,8 +5130,8 @@ function executeAutoReport_(ss, config, autoCfg, senderLabel, markTodayRun) {
     updateAutoReportRunMeta_(ss, config, false, false, msg);
     return { ok: false, detail: msg };
   }
-  if (!config.waApiKey) {
-    const msg = 'API Key nomor WA belum diatur di Pengaturan.';
+  if (!hasActiveWaCredentials_(config)) {
+    const msg = 'Kredensial gateway WA (ReChat / WAGate) belum diatur di Pengaturan.';
     updateAutoReportRunMeta_(ss, config, false, false, msg);
     return { ok: false, detail: msg };
   }
@@ -5481,12 +5793,17 @@ function enqueueMessageRow_(ss, item) {
   let sheet = ss.getSheetByName(SHEET_NAMES.ANTREAN);
   if (!sheet) {
     sheet = ensureSheetWithHeaders_(ss, SHEET_NAMES.ANTREAN, HEADERS.Antrean_Pesan, {
-      textHeaders: ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim']
+      textHeaders: ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim', 'Session_ID']
+    });
+  } else {
+    ensureSheetWithHeaders_(ss, SHEET_NAMES.ANTREAN, HEADERS.Antrean_Pesan, {
+      textHeaders: ['Session_ID']
     });
   }
   const now = new Date();
   const idAntrean = 'MSG-' + Utilities.formatDate(now, TIMEZONE, 'yyMMddHHmmss') + '-' + ('000' + Math.floor(Math.random() * 1000)).slice(-3);
   const waktuBuat = formatTimestamp_(now);
+  const safeSessionId = item.sessionId && isValidWAGateSessionId_(item.sessionId) ? String(item.sessionId).trim() : '';
 
   appendRowByHeaderMap_(sheet, {
     ID_Antrean: idAntrean,
@@ -5500,15 +5817,19 @@ function enqueueMessageRow_(ss, item) {
     Media_Url: String(item.mediaUrl || ''),
     Status: 'Menunggu',
     Keterangan_Hasil: 'Menunggu jadwal pengiriman.',
-    Waktu_Terkirim: ''
-  }, ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim'], []);
+    Waktu_Terkirim: '',
+    Session_ID: safeSessionId
+  }, ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim', 'Session_ID'], []);
 
   return idAntrean;
 }
 
-function handleSendBroadcastSingle_(payload) {
+function handleSendBroadcastSingle_(payload, verifiedAdmin) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const config = loadConfigObject_(ss);
+  if (verifiedAdmin && !isMenuAllowedForAdmin_(verifiedAdmin, config, 'broadcast')) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak memiliki izin akses untuk menu Broadcast WA.' };
+  }
   const waCheck = validateAndNormalizeWA_(payload.noWa);
   if (!waCheck.valid) {
     return { status: 'error', message: waCheck.error };
@@ -5517,13 +5838,25 @@ function handleSendBroadcastSingle_(payload) {
   if (!messageText) {
     return { status: 'error', message: 'Isi pesan tidak boleh kosong.' };
   }
-  if (!config.waApiKey) {
-    return { status: 'error', message: 'API Key perangkat WA belum diatur di menu Pengaturan.' };
+  if (!hasActiveWaCredentials_(config)) {
+    return { status: 'error', message: 'Kredensial gateway WA (ReChat / WAGate) belum diatur di menu Pengaturan.' };
   }
+
+  const requestedSessionId = String(payload.sessionId || '').trim();
+  if (requestedSessionId && !isValidWAGateSessionId_(requestedSessionId)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  if (config.waProvider === 'wagate' && verifiedAdmin && !isSessionAllowedForAdmin_(verifiedAdmin, requestedSessionId)) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak diizinkan mengirim melalui perangkat WA ini.' };
+  }
+  const effectiveSessionId =
+    config.waProvider === 'wagate'
+      ? resolveEffectiveSessionForAdmin_(requestedSessionId, verifiedAdmin, config)
+      : '';
 
   const mediaUrl = String(payload.mediaUrl || '').trim();
   const mediaCaption = String(payload.mediaCaption || '').trim();
-  const waRes = sendWaViaRechat_(waCheck.normalized, messageText, config, mediaUrl, mediaCaption);
+  const waRes = sendWaViaRechat_(waCheck.normalized, messageText, config, mediaUrl, mediaCaption, false, effectiveSessionId);
 
   let emailDetail = '';
   if (payload.sendEmailReminder && payload.email) {
@@ -5539,7 +5872,11 @@ function handleSendBroadcastSingle_(payload) {
     let sheet = ss.getSheetByName(SHEET_NAMES.ANTREAN);
     if (!sheet) {
       sheet = ensureSheetWithHeaders_(ss, SHEET_NAMES.ANTREAN, HEADERS.Antrean_Pesan, {
-        textHeaders: ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim']
+        textHeaders: ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim', 'Session_ID']
+      });
+    } else {
+      ensureSheetWithHeaders_(ss, SHEET_NAMES.ANTREAN, HEADERS.Antrean_Pesan, {
+        textHeaders: ['Session_ID']
       });
     }
     const nowStr = formatTimestamp_(new Date());
@@ -5563,8 +5900,9 @@ function handleSendBroadcastSingle_(payload) {
       Media_Url: mediaUrl,
       Status: statusStr,
       Keterangan_Hasil: ketHasilStr,
-      Waktu_Terkirim: waktuTerkirimStr
-    }, ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim'], []);
+      Waktu_Terkirim: waktuTerkirimStr,
+      Session_ID: effectiveSessionId
+    }, ['ID_Antrean', 'Waktu_Buat', 'Jadwal_Kirim', 'Jenis_Pesan', 'ID_Donatur', 'No_WA', 'Status', 'Waktu_Terkirim', 'Session_ID'], []);
     SpreadsheetApp.flush();
 
     createdAntreanItem = {
@@ -5579,7 +5917,8 @@ function handleSendBroadcastSingle_(payload) {
       mediaUrl: mediaUrl,
       status: statusStr,
       keteranganHasil: ketHasilStr,
-      waktuTerkirim: waktuTerkirimStr
+      waktuTerkirim: waktuTerkirimStr,
+      sessionId: effectiveSessionId || undefined
     };
   } catch (logErr) {
     Logger.log('Info log broadcast: ' + logErr);
@@ -5599,11 +5938,23 @@ function handleSendBroadcastSingle_(payload) {
   };
 }
 
-function handleScheduleBroadcast_(payload) {
+function handleScheduleBroadcast_(payload, verifiedAdmin) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  if (verifiedAdmin && !isMenuAllowedForAdmin_(verifiedAdmin, config, 'broadcast')) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak memiliki izin akses untuk menu Broadcast WA.' };
+  }
   const items = Array.isArray(payload.items) ? payload.items : [];
   if (items.length === 0) {
     return { status: 'error', message: 'Daftar penerima broadcast terjadwal masih kosong.' };
+  }
+
+  const batchSessionId = String(payload.sessionId || '').trim();
+  if (batchSessionId && !isValidWAGateSessionId_(batchSessionId)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  if (config.waProvider === 'wagate' && verifiedAdmin && !isSessionAllowedForAdmin_(verifiedAdmin, batchSessionId)) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak diizinkan menggunakan perangkat WA ini.' };
   }
 
   let queuedCount = 0;
@@ -5611,6 +5962,11 @@ function handleScheduleBroadcast_(payload) {
     const waCheck = validateAndNormalizeWA_(item.noWa);
     const body = String(item.isiPesan || '').trim();
     if (!waCheck.valid || !body) return;
+    const itemSessionRaw = String(item.sessionId || batchSessionId || '').trim();
+    const itemSession =
+      config.waProvider === 'wagate' && isSessionAllowedForAdmin_(verifiedAdmin, itemSessionRaw)
+        ? resolveEffectiveSessionForAdmin_(itemSessionRaw, verifiedAdmin, config)
+        : '';
     enqueueMessageRow_(ss, {
       jadwalKirim: String(item.jadwalKirim || formatTimestamp_(new Date())),
       jenisPesan: String(item.jenisPesan || 'Broadcast Terjadwal'),
@@ -5618,7 +5974,8 @@ function handleScheduleBroadcast_(payload) {
       namaDonatur: String(item.namaDonatur || '-'),
       noWa: waCheck.normalized,
       isiPesan: body,
-      mediaUrl: String(item.mediaUrl || '')
+      mediaUrl: String(item.mediaUrl || ''),
+      sessionId: itemSession
     });
     queuedCount++;
   });
@@ -5684,7 +6041,7 @@ function processScheduledMessagesInternal_() {
   if (!sheet || sheet.getLastRow() <= 1) return 0;
 
   const config = loadConfigObject_(ss);
-  if (!config.waApiKey) return 0;
+  if (!hasActiveWaCredentials_(config)) return 0;
 
   const indexMap = getHeaderIndexMap_(sheet);
   const jenisCol = indexMap.Jenis_Pesan;
@@ -5695,6 +6052,7 @@ function processScheduledMessagesInternal_() {
   const statusCol = indexMap.Status;
   const ketCol = indexMap.Keterangan_Hasil;
   const sentCol = indexMap.Waktu_Terkirim;
+  const sessionCol = indexMap.Session_ID;
 
   if (!jadwalCol || !waCol || !isiCol || !statusCol) return 0;
 
@@ -5716,6 +6074,7 @@ function processScheduledMessagesInternal_() {
     const isi = String(values[r][isiCol - 1] || '').trim();
     const media = mediaCol ? String(values[r][mediaCol - 1] || '').trim() : '';
     const jenisPesanRow = jenisCol ? String(values[r][jenisCol - 1] || '').trim() : '';
+    const rowSessionId = sessionCol ? String(values[r][sessionCol - 1] || '').trim() : '';
     const isSingleMsgRekap = jenisPesanRow.indexOf('Rekap') === 0;
 
     if (!noWa || !isi) {
@@ -5730,8 +6089,8 @@ function processScheduledMessagesInternal_() {
     SpreadsheetApp.flush();
 
     const res = isGroupTarget
-      ? sendWaGroupViaRechat_(noWa, isi, config, media)
-      : sendWaViaRechat_(noWa, isi, config, media, '', isSingleMsgRekap);
+      ? sendWaGroupViaRechat_(noWa, isi, config, media, rowSessionId)
+      : sendWaViaRechat_(noWa, isi, config, media, '', isSingleMsgRekap, rowSessionId);
     const doneTime = formatTimestamp_(new Date());
     sheet.getRange(r + 1, statusCol).setNumberFormat('@').setValue(res.ok ? 'Terkirim' : 'Gagal');
     if (ketCol) sheet.getRange(r + 1, ketCol).setValue(sanitizeSheetCellValue_(res.detail));
@@ -6539,7 +6898,7 @@ function fetchRechatGroupMemberPhones_(config) {
   };
 }
 
-function handleSyncGroupMembers_(payload) {
+function handleSyncGroupMembers_(payload, verifiedAdmin) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_NAMES.DONATUR);
   if (!sheet || sheet.getLastRow() <= 1) {
@@ -6552,8 +6911,9 @@ function handleSyncGroupMembers_(payload) {
   const config = loadConfigObject_(ss);
   const markOthersNotJoined = Boolean(payload.markOthersNotJoined);
   const inputPhones = Array.isArray(payload.memberPhones) ? payload.memberPhones : [];
+  const requestedSessionId = String(payload.sessionId || '').trim();
 
-  let source = 'rechat_api';
+  let source = config.waProvider === 'wagate' ? 'wagate_api' : 'rechat_api';
   const memberSet = {};
 
   if (inputPhones.length > 0) {
@@ -6570,6 +6930,24 @@ function handleSyncGroupMembers_(payload) {
         message: 'Tidak ada nomor WhatsApp Indonesia (628.../08...) yang valid ditemukan pada daftar yang dikirim.'
       };
     }
+  } else if (config.waProvider === 'wagate') {
+    if (requestedSessionId && !isValidWAGateSessionId_(requestedSessionId)) {
+      return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+    }
+    if (verifiedAdmin && !isSessionAllowedForAdmin_(verifiedAdmin, requestedSessionId)) {
+      return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak diizinkan menggunakan perangkat WA ini.' };
+    }
+    const effSession = resolveEffectiveSessionForAdmin_(requestedSessionId, verifiedAdmin, config);
+    const wgRes = fetchWAGateGroupMemberPhones_(config, effSession);
+    if (!wgRes.ok) {
+      return {
+        status: 'error',
+        message: wgRes.detail
+      };
+    }
+    wgRes.phones.forEach(function (p) {
+      memberSet[p] = true;
+    });
   } else {
     const apiRes = fetchRechatGroupMemberPhones_(config);
     if (!apiRes.ok) {
@@ -6637,9 +7015,11 @@ function handleSyncGroupMembers_(payload) {
     invalidateDonorLookupCacheList_(invalidatedPhones);
   }
 
+  const sourceLabel =
+    source === 'scrab_import' ? 'Scrab Nomor' : source === 'wagate_api' ? 'WAGate API' : 'ReChat API';
   const summaryMsg =
     'Deteksi selesai (' +
-    (source === 'scrab_import' ? 'Scrab Nomor' : 'ReChat API') +
+    sourceLabel +
     '): ' +
     matchedDonors +
     ' donatur cocok di grup, ' +
@@ -6847,7 +7227,7 @@ function handleSaveAdminAkses_(payload) {
     sheet = ss.getSheetByName(SHEET_NAMES.AKSES_ADMIN);
   } else {
     ensureSheetWithHeaders_(ss, SHEET_NAMES.AKSES_ADMIN, HEADERS.Akses_Admin, {
-      textHeaders: ['No_WA', 'Role', 'Status']
+      textHeaders: ['No_WA', 'Role', 'Status', 'Menu_Akses', 'Perangkat_WA']
     });
   }
 
@@ -6859,6 +7239,18 @@ function handleSaveAdminAkses_(payload) {
   const role = normalizeAdminRole_(payload.role);
   const status = normalizeStatusAktif_(payload.status || 'Aktif');
   const catatan = sanitizeTextInput_(payload.catatan, 240, false);
+  const allowedMenusClean =
+    role === 'Super Admin'
+      ? []
+      : parseCsvOrJsonStringList_(payload.allowedMenus, VALID_ADMIN_MENU_KEYS_SERVER);
+  const allowedSessionsClean =
+    role === 'Super Admin'
+      ? []
+      : parseCsvOrJsonStringList_(payload.allowedWaSessions, null).filter(function (s) {
+          return isValidWAGateSessionId_(s);
+        });
+  const menuAksesCell = allowedMenusClean.length > 0 ? allowedMenusClean.join(',') : '';
+  const perangkatWaCell = allowedSessionsClean.length > 0 ? allowedSessionsClean.join(',') : '';
 
   if (!rawWa || !nama) {
     return { status: 'error', message: 'Nomor HP / kode akses dan nama admin wajib diisi.' };
@@ -6879,6 +7271,8 @@ function handleSaveAdminAkses_(payload) {
   const roleCol = indexMap.Role || 3;
   const statusCol = indexMap.Status || 4;
   const catatanCol = indexMap.Catatan || 5;
+  const menuAksesCol = indexMap.Menu_Akses;
+  const perangkatWaCol = indexMap.Perangkat_WA;
 
   const currentList = readAdminAksesList_(ss);
   const values = sheet.getDataRange().getValues();
@@ -6926,14 +7320,22 @@ function handleSaveAdminAkses_(payload) {
     sheet.getRange(existingRow, roleCol).setNumberFormat('@').setValue(role);
     sheet.getRange(existingRow, statusCol).setNumberFormat('@').setValue(status);
     sheet.getRange(existingRow, catatanCol).setValue(sanitizeSheetCellValue_(catatan));
+    if (menuAksesCol) {
+      sheet.getRange(existingRow, menuAksesCol).setNumberFormat('@').setValue(menuAksesCell);
+    }
+    if (perangkatWaCol) {
+      sheet.getRange(existingRow, perangkatWaCol).setNumberFormat('@').setValue(perangkatWaCell);
+    }
   } else {
     appendRowByHeaderMap_(sheet, {
       No_WA: savedIdentifier,
       Nama: nama,
       Role: role,
       Status: status,
-      Catatan: catatan
-    }, ['No_WA', 'Role', 'Status'], []);
+      Catatan: catatan,
+      Menu_Akses: menuAksesCell,
+      Perangkat_WA: perangkatWaCell
+    }, ['No_WA', 'Role', 'Status', 'Menu_Akses', 'Perangkat_WA'], []);
   }
   SpreadsheetApp.flush();
 
@@ -7774,6 +8176,1094 @@ function generateDonaturId_(existingRows, dateObj) {
 function generateTransaksiId_(seq, dateObj) {
   const ymd = Utilities.formatDate(dateObj, TIMEZONE, 'yyMMdd');
   const num = ('000' + seq).slice(-3);
-  const rand = ('00' + Math.floor(Math.random() * 90 + 10)).slice(-2);
+  const rand = ('000' + Math.floor(Math.random() * 90 + 10)).slice(-2);
   return 'TRX-' + ymd + '-' + num + rand;
 }
+
+// ============================================================================
+// INTEGRASI WAGATE API (PERANGKAT WA, WEBHOOK, GRUP, & OBROLAN WA LIVE CHAT)
+// ============================================================================
+
+function callWAGateApi_(config, method, path, bodyObj) {
+  const token = String((config && config.wagateApiToken) || '').trim();
+  if (!token) {
+    return {
+      ok: false,
+      code: 0,
+      message: 'Token Aplikasi / Perangkat WAGate belum diisi di Pengaturan Super Admin.',
+      body: null
+    };
+  }
+  const baseUrl = String((config && config.wagateBaseUrl) || DEFAULT_WAGATE_BASE_URL)
+    .trim()
+    .replace(/\/+$/, '');
+  if (!isSafeExternalHttpUrl_(baseUrl, { requireHttps: true, blockPrivateHosts: true })) {
+    return {
+      ok: false,
+      code: 0,
+      message: 'URL Server WAGate tidak valid (wajib HTTPS publik).',
+      body: null
+    };
+  }
+  const cleanPath = String(path || '').charAt(0) === '/' ? String(path) : '/' + String(path || '');
+  const fullUrl = baseUrl + cleanPath;
+  const upperMethod = String(method || 'GET').toUpperCase();
+
+  const fetchOpts = {
+    method: upperMethod.toLowerCase(),
+    headers: {
+      Authorization: 'Bearer ' + token,
+      Accept: 'application/json'
+    },
+    muteHttpExceptions: true
+  };
+  if (bodyObj !== undefined && bodyObj !== null && (upperMethod === 'POST' || upperMethod === 'PUT' || upperMethod === 'PATCH')) {
+    fetchOpts.contentType = 'application/json';
+    fetchOpts.payload = JSON.stringify(bodyObj);
+  }
+
+  try {
+    const resp = UrlFetchApp.fetch(fullUrl, fetchOpts);
+    const code = resp.getResponseCode();
+    const text = resp.getContentText() || '';
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      parsed = null;
+    }
+    const isOk = code >= 200 && code < 300 && (!parsed || parsed.success !== false);
+    const errMsg =
+      (parsed && (parsed.message || parsed.error)) ||
+      (code === 401
+        ? 'Token WAGate ditolak (HTTP 401). Pastikan Token Aplikasi/Perangkat benar dan masih aktif.'
+        : code === 403
+        ? 'Akses ditolak oleh server WAGate (HTTP 403).'
+        : code === 404
+        ? 'Endpoint atau perangkat WAGate tidak ditemukan (HTTP 404).'
+        : 'HTTP ' + code + ': ' + text.substring(0, 160));
+    return {
+      ok: isOk,
+      code: code,
+      message: isOk ? (parsed && parsed.message ? String(parsed.message) : 'Berhasil.') : String(errMsg),
+      body: parsed,
+      rawText: text
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 0,
+      message: 'Gagal terhubung ke server WAGate: ' + (err && err.message ? err.message : String(err)),
+      body: null
+    };
+  }
+}
+
+function resolveWAGateSessionId_(config, overrideSessionId) {
+  const overrideClean = String(overrideSessionId || '').trim();
+  if (overrideClean && isValidWAGateSessionId_(overrideClean)) {
+    return overrideClean;
+  }
+  const defaultClean = String((config && config.wagateDefaultSessionId) || '').trim();
+  if (defaultClean && isValidWAGateSessionId_(defaultClean)) {
+    return defaultClean;
+  }
+
+  // Fallback otomatis: cari perangkat pertama berstatus connected (cache 60 detik)
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'WAGATE_AUTO_SESS_' + sha256Hex_(String((config && config.wagateApiToken) || '')).substring(0, 16);
+  try {
+    const cached = cache.get(cacheKey);
+    if (cached && isValidWAGateSessionId_(cached)) {
+      return cached;
+    }
+  } catch (e) {
+    // ignore cache error
+  }
+
+  const listRes = callWAGateApi_(config, 'GET', '/session/list');
+  if (listRes.ok && listRes.body && Array.isArray(listRes.body.data)) {
+    const devices = listRes.body.data;
+    const connected = devices.find(function (d) {
+      return d && d.status === 'connected' && isValidWAGateSessionId_(d.sessionId);
+    });
+    const picked = connected || devices.find(function (d) { return d && isValidWAGateSessionId_(d.sessionId); });
+    if (picked && picked.sessionId) {
+      try {
+        cache.put(cacheKey, String(picked.sessionId), 60);
+      } catch (e) {
+        // ignore
+      }
+      return String(picked.sessionId);
+    }
+  }
+  return '';
+}
+
+function resolveEffectiveSessionForAdmin_(requestedSessionId, adminUser, config) {
+  const cleanReq = String(requestedSessionId || '').trim();
+  if (cleanReq && isValidWAGateSessionId_(cleanReq)) {
+    if (!adminUser || isSessionAllowedForAdmin_(adminUser, cleanReq)) {
+      return cleanReq;
+    }
+  }
+  if (adminUser && adminUser.role !== 'Super Admin' && Array.isArray(adminUser.allowedWaSessions) && adminUser.allowedWaSessions.length > 0) {
+    return adminUser.allowedWaSessions[0];
+  }
+  return resolveWAGateSessionId_(config, '');
+}
+
+function sendWaViaWAGate_(toNumber, messageText, config, mediaUrl, mediaCaption, singleMessageOnly, overrideSessionId) {
+  try {
+    const sessionId = resolveWAGateSessionId_(config, overrideSessionId);
+    if (!sessionId) {
+      return {
+        attempted: false,
+        ok: false,
+        detail: 'Belum ada perangkat WA terhubung di WAGate. Hubungkan perangkat di menu Perangkat WA terlebih dahulu.'
+      };
+    }
+
+    const cleanTo = String(toNumber || '').replace(/\D/g, '');
+    if (!cleanTo) {
+      return { attempted: false, ok: false, detail: 'Nomor WA tujuan kosong.' };
+    }
+
+    const imageCandidates = buildDirectImageCandidatesServer_(mediaUrl);
+    const hasMedia = imageCandidates.length > 0;
+    const isQrisMedia = Boolean(
+      mediaUrl &&
+      config.qrisUrl &&
+      (String(mediaUrl).trim() === String(config.qrisUrl).trim() ||
+        (extractDriveFileIdServer_(mediaUrl) &&
+          extractDriveFileIdServer_(mediaUrl) === extractDriveFileIdServer_(config.qrisUrl)))
+    );
+    const mediaLabel = isQrisMedia ? 'gambar QRIS' : 'gambar media';
+
+    // Mode 1: Kirim 1 pesan gambar + caption penuh
+    if (hasMedia && (singleMessageOnly || String(messageText || '').length <= 3800)) {
+      const fullCap = trimCaptionSafe_(messageText, 3800);
+      for (let i = 0; i < imageCandidates.length; i++) {
+        const resImg = callWAGateApi_(config, 'POST', '/message/send-media', {
+          sessionId: sessionId,
+          to: cleanTo,
+          mediaType: 'image',
+          mediaUrl: imageCandidates[i],
+          caption: fullCap
+        });
+        if (resImg.ok) {
+          return {
+            attempted: true,
+            ok: true,
+            detail: 'Pesan WA + ' + mediaLabel + ' terkirim via WAGate [' + sessionId + '] (HTTP ' + resImg.code + ').'
+          };
+        }
+      }
+      if (singleMessageOnly) {
+        const resFb = callWAGateApi_(config, 'POST', '/message/send-text', {
+          sessionId: sessionId,
+          to: cleanTo,
+          message: String(messageText || '')
+        });
+        if (resFb.ok) {
+          return {
+            attempted: true,
+            ok: true,
+            detail: 'Pesan WA teks terkirim via WAGate [' + sessionId + ']; gambar belum berhasil dimuat.'
+          };
+        }
+        return {
+          attempted: true,
+          ok: false,
+          detail: 'Gagal kirim WA via WAGate: ' + resFb.message
+        };
+      }
+    }
+
+    // Mode 2: Kirim teks lalu (bila ada media) kirim gambar terpisah
+    const resText = callWAGateApi_(config, 'POST', '/message/send-text', {
+      sessionId: sessionId,
+      to: cleanTo,
+      message: String(messageText || '')
+    });
+    if (!resText.ok) {
+      return {
+        attempted: true,
+        ok: false,
+        detail: 'Gagal kirim WA via WAGate: ' + resText.message
+      };
+    }
+
+    if (hasMedia) {
+      let mediaSent = false;
+      const customCap = String(mediaCaption || '').trim();
+      const shortCap = customCap
+        ? customCap
+        : isQrisMedia
+        ? 'QRIS Pembayaran Resmi ' + (config.namaLembaga || NAMA_LEMBAGA)
+        : 'Flyer Program ' + (config.namaLembaga || NAMA_LEMBAGA);
+      for (let j = 0; j < imageCandidates.length; j++) {
+        const mRes = callWAGateApi_(config, 'POST', '/message/send-media', {
+          sessionId: sessionId,
+          to: cleanTo,
+          mediaType: 'image',
+          mediaUrl: imageCandidates[j],
+          caption: shortCap
+        });
+        if (mRes.ok) {
+          mediaSent = true;
+          break;
+        }
+      }
+      return {
+        attempted: true,
+        ok: true,
+        detail: mediaSent
+          ? 'Pesan WA + ' + mediaLabel + ' terkirim via WAGate [' + sessionId + '].'
+          : 'Pesan WA teks terkirim via WAGate [' + sessionId + '], ' + mediaLabel + ' belum berhasil diunduh.'
+      };
+    }
+
+    return {
+      attempted: true,
+      ok: true,
+      detail: 'Pesan WA terkirim via WAGate [' + sessionId + '] (HTTP ' + resText.code + ').'
+    };
+  } catch (err) {
+    return {
+      attempted: true,
+      ok: false,
+      detail: 'Kendala koneksi WAGate: ' + (err && err.message ? err.message : String(err))
+    };
+  }
+}
+
+function sendWaGroupViaWAGate_(groupId, messageText, config, mediaUrl, overrideSessionId, tagAll) {
+  try {
+    const cleanGroupId = String(groupId || '').trim();
+    if (!cleanGroupId) {
+      return { attempted: false, ok: false, detail: 'ID Grup WA belum diisi.' };
+    }
+    const sessionId = resolveWAGateSessionId_(config, overrideSessionId);
+    if (!sessionId) {
+      return {
+        attempted: false,
+        ok: false,
+        detail: 'Belum ada perangkat WA terhubung di WAGate. Hubungkan perangkat di menu Perangkat WA terlebih dahulu.'
+      };
+    }
+
+    const imageCandidates = buildDirectImageCandidatesServer_(mediaUrl);
+    if (imageCandidates.length > 0) {
+      const fullCap = trimCaptionSafe_(messageText, 3800);
+      for (let i = 0; i < imageCandidates.length; i++) {
+        const imgRes = callWAGateApi_(config, 'POST', '/message/send-media', {
+          sessionId: sessionId,
+          to: cleanGroupId,
+          mediaType: 'image',
+          mediaUrl: imageCandidates[i],
+          caption: fullCap
+        });
+        if (imgRes.ok) {
+          return {
+            attempted: true,
+            ok: true,
+            detail: 'Notifikasi media + caption terkirim ke Grup WA via WAGate [' + sessionId + '].'
+          };
+        }
+      }
+    }
+
+    const grpRes = callWAGateApi_(config, 'POST', '/group/send', {
+      sessionId: sessionId,
+      groupId: cleanGroupId,
+      message: String(messageText || ''),
+      tagAll: Boolean(tagAll)
+    });
+    if (grpRes.ok) {
+      return {
+        attempted: true,
+        ok: true,
+        detail: 'Pesan terkirim ke Grup WA via WAGate [' + sessionId + '] (HTTP ' + grpRes.code + ').'
+      };
+    }
+    return {
+      attempted: true,
+      ok: false,
+      detail: 'Gagal kirim ke Grup WA via WAGate: ' + grpRes.message
+    };
+  } catch (err) {
+    return {
+      attempted: true,
+      ok: false,
+      detail: 'Kendala kirim grup WAGate: ' + (err && err.message ? err.message : String(err))
+    };
+  }
+}
+
+function fetchWAGateGroupMemberPhones_(config, overrideSessionId) {
+  const groupId = String((config && config.waGroupId) || '').trim();
+  if (!groupId) {
+    return {
+      ok: false,
+      phones: [],
+      detail: 'ID Grup WA Donatur (format xxxx@g.us) belum diisi di Pengaturan.'
+    };
+  }
+  const sessionId = resolveWAGateSessionId_(config, overrideSessionId);
+  if (!sessionId) {
+    return {
+      ok: false,
+      phones: [],
+      detail: 'Belum ada perangkat WA terhubung di WAGate. Hubungkan perangkat terlebih dahulu.'
+    };
+  }
+  const res = callWAGateApi_(
+    config,
+    'GET',
+    '/group/participants/' + encodeURIComponent(sessionId) + '/' + encodeURIComponent(groupId)
+  );
+  if (!res.ok) {
+    return {
+      ok: false,
+      phones: [],
+      detail: 'Gagal menarik anggota grup dari WAGate: ' + res.message
+    };
+  }
+  const phoneSet = {};
+  const participants =
+    res.body && res.body.data && Array.isArray(res.body.data.participants)
+      ? res.body.data.participants
+      : [];
+  for (let i = 0; i < participants.length; i++) {
+    const p = participants[i];
+    const norm = safeNormalizeOrKeep_(p && (p.phone || p.id || p.jid));
+    if (norm && /^628\d{7,13}$/.test(norm)) {
+      phoneSet[norm] = true;
+    }
+  }
+  if (Object.keys(phoneSet).length === 0 && res.body && res.body.data) {
+    extractPhonesFromAnyJson_(res.body.data, phoneSet);
+  }
+  const phones = Object.keys(phoneSet);
+  if (phones.length === 0) {
+    return {
+      ok: false,
+      phones: [],
+      detail: 'WAGate tidak menemukan nomor anggota grup untuk ID ' + groupId + ' pada perangkat ' + sessionId + '.'
+    };
+  }
+  return {
+    ok: true,
+    phones: phones,
+    detail: 'Berhasil menarik ' + phones.length + ' nomor anggota grup dari WAGate [' + sessionId + '].'
+  };
+}
+
+function handleSaveWaGatewaySettings_(payload, verifiedAdmin) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.PENGATURAN);
+  }
+
+  if (payload.waProvider !== undefined) {
+    const prov = String(payload.waProvider).trim().toLowerCase() === 'wagate' ? 'wagate' : 'rechat';
+    upsertSettingKey_(sheet, 'waProvider', prov);
+  }
+  if (payload.wagateBaseUrl !== undefined) {
+    const cleanUrl = String(payload.wagateBaseUrl || '').trim().replace(/\/+$/, '') || DEFAULT_WAGATE_BASE_URL;
+    if (!isSafeExternalHttpUrl_(cleanUrl, { requireHttps: true, blockPrivateHosts: true })) {
+      return { status: 'error', message: 'URL Server WAGate tidak valid (wajib HTTPS publik).' };
+    }
+    upsertSettingKey_(sheet, 'wagateBaseUrl', cleanUrl);
+  }
+  if (payload.wagateApiToken !== undefined) {
+    const cleanToken = String(payload.wagateApiToken || '').trim();
+    upsertSettingKey_(sheet, 'wagateApiToken', cleanToken);
+  }
+  if (payload.wagateDefaultSessionId !== undefined) {
+    const cleanSess = String(payload.wagateDefaultSessionId || '').trim();
+    if (cleanSess && !isValidWAGateSessionId_(cleanSess)) {
+      return { status: 'error', message: 'Format ID Perangkat Default tidak valid.' };
+    }
+    upsertSettingKey_(sheet, 'wagateDefaultSessionId', cleanSess);
+  }
+  if (payload.adminDefaultMenus !== undefined) {
+    const cleanedMenus = parseCsvOrJsonStringList_(payload.adminDefaultMenus, VALID_ADMIN_MENU_KEYS_SERVER);
+    upsertSettingKey_(
+      sheet,
+      'adminDefaultMenus',
+      JSON.stringify(cleanedMenus.length > 0 ? cleanedMenus : DEFAULT_ADMIN_MENUS_SERVER)
+    );
+  }
+
+  SpreadsheetApp.flush();
+  invalidatePublicConfigCache_();
+  const freshCfg = sanitizeConfigForRole_(loadConfigObject_(ss), verifiedAdmin);
+  return {
+    status: 'success',
+    message: 'Pengaturan koneksi WA & hak akses menu berhasil diperbarui.',
+    data: { config: freshCfg }
+  };
+}
+
+function handleWAGateListDevices_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  const res = callWAGateApi_(config, 'GET', '/session/list');
+  if (!res.ok) {
+    return { status: 'error', message: res.message };
+  }
+  const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
+  const rawList = res.body && Array.isArray(res.body.data) ? res.body.data : [];
+  const allowedSet =
+    !isSuperAdmin && adminUser && Array.isArray(adminUser.allowedWaSessions) && adminUser.allowedWaSessions.length > 0
+      ? adminUser.allowedWaSessions
+      : null;
+
+  const devices = rawList
+    .filter(function (d) {
+      if (!d || !d.sessionId) return false;
+      if (allowedSet) {
+        return allowedSet.indexOf(String(d.sessionId)) !== -1;
+      }
+      return true;
+    })
+    .map(function (d) {
+      return {
+        sessionId: String(d.sessionId || ''),
+        deviceName: String(d.deviceName || d.sessionId || ''),
+        phoneNumber: d.phoneNumber ? String(d.phoneNumber) : null,
+        status: String(d.status || 'disconnected'),
+        webhookUrl: isSuperAdmin ? (d.webhookUrl ? String(d.webhookUrl) : null) : null,
+        deviceToken: isSuperAdmin ? (d.deviceToken ? String(d.deviceToken) : null) : null,
+        hasQr: Boolean(d.hasQr),
+        qrCode: d.qrCode ? String(d.qrCode) : null,
+        pairingCode: d.pairingCode ? String(d.pairingCode) : null,
+        updatedAt: d.updatedAt ? String(d.updatedAt) : undefined
+      };
+    });
+
+  const rawMeta = (res.body && res.body.meta) || {};
+  return {
+    status: 'success',
+    message: 'Daftar perangkat WAGate dimuat.',
+    data: {
+      devices: devices,
+      meta: {
+        totalDevices: Number(rawMeta.totalDevices) || devices.length,
+        maxDevices: Number(rawMeta.maxDevices) || 5,
+        canCreateDevice: rawMeta.canCreateDevice !== undefined ? Boolean(rawMeta.canCreateDevice) : true
+      }
+    }
+  };
+}
+
+function handleWAGateStartSession_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  if (!isMenuAllowedForAdmin_(adminUser, config, 'perangkat_wa')) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak memiliki izin akses untuk menu Perangkat WA.' };
+  }
+  const sessionId = String(payload.sessionId || '').trim();
+  if (sessionId) {
+    if (!isValidWAGateSessionId_(sessionId)) {
+      return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+    }
+    if (!isSessionAllowedForAdmin_(adminUser, sessionId)) {
+      return { status: 'error', code: 'FORBIDDEN', message: 'Anda tidak diizinkan menghubungkan ulang perangkat ini.' };
+    }
+  } else if (
+    adminUser &&
+    adminUser.role !== 'Super Admin' &&
+    Array.isArray(adminUser.allowedWaSessions) &&
+    adminUser.allowedWaSessions.length > 0
+  ) {
+    return {
+      status: 'error',
+      code: 'FORBIDDEN',
+      message: 'Akun Admin Anda dibatasi hanya untuk perangkat WA yang telah ditentukan Super Admin.'
+    };
+  }
+
+  const deviceName = sanitizeTextInput_(payload.deviceName, 80, false);
+  if (!deviceName && !sessionId) {
+    return { status: 'error', message: 'Nama perangkat WA wajib diisi.' };
+  }
+
+  const reqBody = {};
+  if (deviceName) reqBody.deviceName = deviceName;
+  if (sessionId) reqBody.sessionId = sessionId;
+  if (payload.forceFresh === true) reqBody.forceFresh = true;
+
+  const rawPhone = String(payload.phoneNumber || '').trim();
+  if (rawPhone) {
+    const waCheck = validateAndNormalizeWA_(rawPhone);
+    if (!waCheck.valid) {
+      return { status: 'error', message: waCheck.error || 'Format nomor WA (628...) untuk kode 8 digit tidak valid.' };
+    }
+    reqBody.phoneNumber = waCheck.normalized;
+  }
+
+  const rawWebhook = String(payload.webhookUrl || '').trim();
+  if (rawWebhook) {
+    if (!isSafeExternalHttpUrl_(rawWebhook, { requireHttps: true, blockPrivateHosts: true })) {
+      return { status: 'error', message: 'Tautan webhook tidak valid (wajib HTTPS publik).' };
+    }
+    reqBody.webhookUrl = rawWebhook;
+  }
+
+  const res = callWAGateApi_(config, 'POST', '/session/start', reqBody);
+  if (!res.ok) {
+    return { status: 'error', message: res.message };
+  }
+  const d = (res.body && res.body.data) || {};
+  const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
+  return {
+    status: 'success',
+    message: res.message || 'Sesi perangkat WA berhasil dimulai.',
+    data: {
+      sessionId: String(d.sessionId || sessionId || ''),
+      deviceName: String(d.deviceName || deviceName || ''),
+      phoneNumber: d.phoneNumber ? String(d.phoneNumber) : null,
+      status: String(d.status || 'connecting'),
+      webhookUrl: isSuperAdmin ? (d.webhookUrl ? String(d.webhookUrl) : null) : null,
+      deviceToken: isSuperAdmin ? (d.deviceToken ? String(d.deviceToken) : null) : null,
+      hasQr: Boolean(d.qrCode || d.hasQr),
+      qrCode: d.qrCode ? String(d.qrCode) : null,
+      pairingCode: d.pairingCode ? String(d.pairingCode) : null,
+      updatedAt: d.updatedAt ? String(d.updatedAt) : undefined
+    }
+  };
+}
+
+function handleWAGateSessionStatus_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  if (!isMenuAllowedForAdmin_(adminUser, config, 'perangkat_wa')) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak memiliki izin akses untuk menu Perangkat WA.' };
+  }
+  const sessionId = String(payload.sessionId || '').trim();
+  if (!isValidWAGateSessionId_(sessionId)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  if (!isSessionAllowedForAdmin_(adminUser, sessionId)) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Anda tidak diizinkan memantau perangkat ini.' };
+  }
+  const res = callWAGateApi_(config, 'GET', '/session/status/' + encodeURIComponent(sessionId));
+  if (!res.ok) {
+    return { status: 'error', message: res.message };
+  }
+  const d = (res.body && res.body.data) || {};
+  const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
+  return {
+    status: 'success',
+    message: 'Status perangkat dimuat.',
+    data: {
+      sessionId: String(d.sessionId || sessionId),
+      deviceName: String(d.deviceName || sessionId),
+      phoneNumber: d.phoneNumber ? String(d.phoneNumber) : null,
+      status: String(d.status || 'disconnected'),
+      webhookUrl: isSuperAdmin ? (d.webhookUrl ? String(d.webhookUrl) : null) : null,
+      hasQr: Boolean(d.qrCode || d.hasQr),
+      qrCode: d.qrCode ? String(d.qrCode) : null,
+      pairingCode: d.pairingCode ? String(d.pairingCode) : null,
+      updatedAt: d.updatedAt ? String(d.updatedAt) : undefined
+    }
+  };
+}
+
+function handleWAGateLogoutSession_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  if (!isMenuAllowedForAdmin_(adminUser, config, 'perangkat_wa')) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak memiliki izin akses untuk menu Perangkat WA.' };
+  }
+  const sessionId = String(payload.sessionId || '').trim();
+  if (!isValidWAGateSessionId_(sessionId)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  if (!isSessionAllowedForAdmin_(adminUser, sessionId)) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Anda tidak diizinkan memutuskan perangkat ini.' };
+  }
+  const res = callWAGateApi_(config, 'POST', '/session/logout', { sessionId: sessionId });
+  return {
+    status: res.ok ? 'success' : 'error',
+    message: res.ok ? 'Perangkat WA berhasil diputuskan (logout).' : res.message
+  };
+}
+
+function handleWAGateDeleteSession_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  const sessionId = String(payload.sessionId || '').trim();
+  if (!isValidWAGateSessionId_(sessionId)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  const res = callWAGateApi_(config, 'DELETE', '/session/' + encodeURIComponent(sessionId));
+  return {
+    status: res.ok ? 'success' : 'error',
+    message: res.ok ? 'Perangkat WA berhasil dihapus permanen.' : res.message
+  };
+}
+
+function handleWAGateListGroups_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  const reqSession = String(payload.sessionId || '').trim();
+  if (reqSession && !isValidWAGateSessionId_(reqSession)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  if (!isSessionAllowedForAdmin_(adminUser, reqSession)) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Anda tidak diizinkan mengakses grup dari perangkat ini.' };
+  }
+  const sessionId = resolveEffectiveSessionForAdmin_(reqSession, adminUser, config);
+  if (!sessionId) {
+    return { status: 'error', message: 'Belum ada perangkat WA terhubung di WAGate.' };
+  }
+  const res = callWAGateApi_(config, 'GET', '/group/list/' + encodeURIComponent(sessionId));
+  if (!res.ok) {
+    return { status: 'error', message: res.message };
+  }
+  const rawGroups = res.body && Array.isArray(res.body.data) ? res.body.data : [];
+  const groups = rawGroups.map(function (g) {
+    return {
+      id: String((g && g.id) || ''),
+      subject: String((g && (g.subject || g.name)) || 'Grup Tanpa Nama'),
+      size: Number(g && g.size) || 0,
+      desc: String((g && g.desc) || '')
+    };
+  }).filter(function (g) { return g.id !== ''; });
+  return {
+    status: 'success',
+    message: groups.length + ' grup WA ditemukan.',
+    data: { sessionId: sessionId, groups: groups }
+  };
+}
+
+function handleWAGateListWebhooks_(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  const sessionId = String((payload && payload.sessionId) || '').trim();
+  if (sessionId && !isValidWAGateSessionId_(sessionId)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  const path = sessionId ? '/webhook/list?sessionId=' + encodeURIComponent(sessionId) : '/webhook/list';
+  const res = callWAGateApi_(config, 'GET', path);
+  if (!res.ok) {
+    return { status: 'error', message: res.message };
+  }
+  const d = (res.body && res.body.data) || {};
+  return {
+    status: 'success',
+    message: 'Daftar webhook WAGate dimuat.',
+    data: {
+      multiWebhookSupported: d.multiWebhookSupported !== false,
+      totalActiveWebhookUrls: Number(d.totalActiveWebhookUrls) || 0,
+      deviceWebhooks: Array.isArray(d.deviceWebhooks) ? d.deviceWebhooks : [],
+      appWebhooks: Array.isArray(d.appWebhooks) ? d.appWebhooks : []
+    }
+  };
+}
+
+function handleWAGateRegisterWebhook_(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  const webhookUrl = String(payload.webhookUrl || '').trim();
+  if (!isSafeExternalHttpUrl_(webhookUrl, { requireHttps: true, blockPrivateHosts: true })) {
+    return { status: 'error', message: 'URL Webhook tidak valid (wajib HTTPS publik).' };
+  }
+  const sessionId = String(payload.sessionId || '').trim();
+  if (sessionId && !isValidWAGateSessionId_(sessionId)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  const reqBody = {
+    appName: sanitizeTextInput_(payload.appName || (config.appBrandName || 'DAIKITA — Dakwah Pelosok'), 80, false),
+    webhookUrl: webhookUrl,
+    target: payload.target === 'device' ? 'device' : 'app',
+    isActive: true
+  };
+  if (sessionId) reqBody.sessionId = sessionId;
+
+  const res = callWAGateApi_(config, 'POST', '/webhook/register', reqBody);
+  return {
+    status: res.ok ? 'success' : 'error',
+    message: res.ok ? 'Webhook Obrolan WA berhasil didaftarkan di WAGate.' : res.message,
+    data: res.body && res.body.data ? res.body.data : null
+  };
+}
+
+function handleWAGateTestWebhook_(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  const webhookUrl = String(payload.webhookUrl || '').trim();
+  if (!isSafeExternalHttpUrl_(webhookUrl, { requireHttps: true, blockPrivateHosts: true })) {
+    return { status: 'error', message: 'URL Webhook tidak valid (wajib HTTPS publik).' };
+  }
+  const reqBody = { webhookUrl: webhookUrl };
+  const sessionId = String(payload.sessionId || '').trim();
+  if (sessionId && isValidWAGateSessionId_(sessionId)) {
+    reqBody.sessionId = sessionId;
+  }
+  const res = callWAGateApi_(config, 'POST', '/webhook/test', reqBody);
+  return {
+    status: res.ok ? 'success' : 'error',
+    message: res.ok ? 'Uji kirim webhook berhasil diterima.' : res.message
+  };
+}
+
+function handleWAGateDeleteWebhook_(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  const webhookId = String(payload.webhookId || '').trim();
+  if (!webhookId || !/^[a-zA-Z0-9_-]{2,80}$/.test(webhookId)) {
+    return { status: 'error', message: 'ID Webhook tidak valid.' };
+  }
+  const res = callWAGateApi_(config, 'DELETE', '/webhook/' + encodeURIComponent(webhookId));
+  return {
+    status: res.ok ? 'success' : 'error',
+    message: res.ok ? 'Webhook berhasil dihapus.' : res.message
+  };
+}
+
+function appendObrolanWaRow_(ss, entry) {
+  let sheet = ss.getSheetByName(SHEET_NAMES.OBROLAN_WA);
+  if (!sheet) {
+    sheet = ensureSheetWithHeaders_(ss, SHEET_NAMES.OBROLAN_WA, HEADERS.Obrolan_WA, {
+      textHeaders: HEADERS.Obrolan_WA
+    });
+  }
+  const now = new Date();
+  const idPesan =
+    entry.idPesan ||
+    'CHT-' + Utilities.formatDate(now, TIMEZONE, 'yyMMddHHmmss') + '-' + ('000' + Math.floor(Math.random() * 1000)).slice(-3);
+  const waktu = entry.waktu || formatTimestamp_(now);
+
+  appendRowByHeaderMap_(sheet, {
+    ID_Pesan: idPesan,
+    Message_ID: String(entry.messageId || '').substring(0, 120),
+    Session_ID: String(entry.sessionId || '').substring(0, 80),
+    Nama_Perangkat: sanitizeTextInput_(entry.deviceName || '', 80, false),
+    Chat_JID: String(entry.chatJid || '').substring(0, 120),
+    No_WA: String(entry.noWa || '').substring(0, 64),
+    Nama_Kontak: sanitizeTextInput_(entry.contactName || '', 100, false),
+    Is_Group: entry.isGroup ? 'Ya' : 'Tidak',
+    Arah: entry.direction === 'out' ? 'Keluar' : 'Masuk',
+    Tipe_Pesan: String(entry.msgType || 'text').substring(0, 40),
+    Isi_Pesan: sanitizeTextInput_(entry.text || '', 4000, true),
+    Media_Url: String(entry.mediaUrl || '').substring(0, 500),
+    Waktu: waktu,
+    Dikirim_Oleh: sanitizeTextInput_(entry.sentBy || '', 80, false),
+    Status: String(entry.status || (entry.direction === 'out' ? 'Terkirim' : 'Diterima')).substring(0, 40)
+  }, HEADERS.Obrolan_WA, []);
+
+  return {
+    idPesan: idPesan,
+    messageId: String(entry.messageId || ''),
+    sessionId: String(entry.sessionId || ''),
+    deviceName: String(entry.deviceName || ''),
+    chatJid: String(entry.chatJid || ''),
+    noWa: String(entry.noWa || ''),
+    contactName: String(entry.contactName || ''),
+    isGroup: Boolean(entry.isGroup),
+    direction: entry.direction === 'out' ? 'out' : 'in',
+    msgType: String(entry.msgType || 'text'),
+    text: String(entry.text || ''),
+    mediaUrl: String(entry.mediaUrl || ''),
+    waktu: waktu,
+    sentBy: String(entry.sentBy || ''),
+    status: String(entry.status || (entry.direction === 'out' ? 'Terkirim' : 'Diterima'))
+  };
+}
+
+function handleWAGateGetChats_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  if (!isMenuAllowedForAdmin_(adminUser, config, 'obrolan_wa')) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak memiliki izin akses untuk menu Obrolan WA.' };
+  }
+  const sheet = ss.getSheetByName(SHEET_NAMES.OBROLAN_WA);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return { status: 'success', message: 'Belum ada riwayat obrolan WA.', data: { messages: [] } };
+  }
+
+  const filterSession = String((payload && payload.sessionId) || '').trim();
+  if (filterSession && !isValidWAGateSessionId_(filterSession)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  if (filterSession && !isSessionAllowedForAdmin_(adminUser, filterSession)) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Anda tidak diizinkan melihat obrolan dari perangkat ini.' };
+  }
+
+  const isSuperAdmin = adminUser && adminUser.role === 'Super Admin';
+  const allowedSessions =
+    !isSuperAdmin && adminUser && Array.isArray(adminUser.allowedWaSessions) && adminUser.allowedWaSessions.length > 0
+      ? adminUser.allowedWaSessions
+      : null;
+
+  const limit = Math.max(50, Math.min(600, Number(payload && payload.limit) || 350));
+  const rawRows = readSheetAsObjects_(sheet);
+  const messages = [];
+
+  for (let i = rawRows.length - 1; i >= 0 && messages.length < limit; i--) {
+    const row = rawRows[i];
+    const sess = String(row.Session_ID || '').trim();
+    if (filterSession && sess && sess !== filterSession) continue;
+    if (allowedSessions && sess && allowedSessions.indexOf(sess) === -1) continue;
+
+    const arahRaw = String(row.Arah || '').trim().toLowerCase();
+    const isOut = arahRaw === 'keluar' || arahRaw === 'out';
+    const isGroup = String(row.Is_Group || '').trim().toLowerCase() === 'ya' || String(row.Chat_JID || '').indexOf('@g.us') !== -1;
+
+    messages.push({
+      idPesan: String(row.ID_Pesan || ('CHT-' + i)),
+      messageId: String(row.Message_ID || ''),
+      sessionId: sess,
+      deviceName: String(row.Nama_Perangkat || sess || ''),
+      chatJid: String(row.Chat_JID || ''),
+      noWa: String(row.No_WA || ''),
+      contactName: String(row.Nama_Kontak || row.No_WA || ''),
+      isGroup: isGroup,
+      direction: isOut ? 'out' : 'in',
+      msgType: String(row.Tipe_Pesan || 'text'),
+      text: String(row.Isi_Pesan || ''),
+      mediaUrl: String(row.Media_Url || ''),
+      waktu: formatCellDateString_(row.Waktu),
+      sentBy: String(row.Dikirim_Oleh || ''),
+      status: String(row.Status || (isOut ? 'Terkirim' : 'Diterima'))
+    });
+  }
+
+  messages.reverse();
+  return {
+    status: 'success',
+    message: messages.length + ' pesan obrolan dimuat.',
+    data: { messages: messages }
+  };
+}
+
+function handleWAGateSendChat_(payload, adminUser) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfigObject_(ss);
+  if (!isMenuAllowedForAdmin_(adminUser, config, 'obrolan_wa')) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak memiliki izin akses untuk menu Obrolan WA.' };
+  }
+  if (!hasActiveWaCredentials_(config)) {
+    return { status: 'error', message: 'Kredensial gateway WA (ReChat / WAGate) belum diatur di Pengaturan.' };
+  }
+
+  const rawTo = String(payload.to || '').trim();
+  const messageText = String(payload.message || payload.messageText || '').trim();
+  const mediaUrl = String(payload.mediaUrl || '').trim();
+  const isGroup = Boolean(payload.isGroup) || rawTo.indexOf('@g.us') !== -1;
+  const tagAll = Boolean(payload.tagAll);
+  const contactName = sanitizeTextInput_(payload.contactName || '', 100, false);
+
+  if (!rawTo) {
+    return { status: 'error', message: 'Tujuan WhatsApp wajib diisi.' };
+  }
+  if (!messageText && !mediaUrl) {
+    return { status: 'error', message: 'Isi pesan atau lampiran media tidak boleh kosong.' };
+  }
+  if (messageText.length > 4000) {
+    return { status: 'error', message: 'Panjang pesan maksimal 4.000 karakter.' };
+  }
+
+  const requestedSession = String(payload.sessionId || '').trim();
+  if (requestedSession && !isValidWAGateSessionId_(requestedSession)) {
+    return { status: 'error', message: 'ID Perangkat WA tidak valid.' };
+  }
+  if (config.waProvider === 'wagate' && !isSessionAllowedForAdmin_(adminUser, requestedSession)) {
+    return { status: 'error', code: 'FORBIDDEN', message: 'Akun Anda tidak diizinkan mengirim dari perangkat WA ini.' };
+  }
+  const effectiveSession =
+    config.waProvider === 'wagate'
+      ? resolveEffectiveSessionForAdmin_(requestedSession, adminUser, config)
+      : '';
+
+  let normalizedTarget = rawTo;
+  let chatJid = rawTo;
+  let sendRes;
+
+  if (isGroup) {
+    if (!/^[0-9A-Za-z_-]{6,64}@g\.us$/.test(rawTo)) {
+      return { status: 'error', message: 'Format ID Grup WA tidak valid (contoh: 120363xxxx@g.us).' };
+    }
+    chatJid = rawTo;
+    sendRes =
+      config.waProvider === 'wagate'
+        ? sendWaGroupViaWAGate_(rawTo, messageText, config, mediaUrl, effectiveSession, tagAll)
+        : sendWaGroupViaRechat_(rawTo, messageText, config, mediaUrl);
+  } else {
+    const waCheck = validateAndNormalizeWA_(rawTo);
+    if (!waCheck.valid) {
+      return { status: 'error', message: waCheck.error };
+    }
+    normalizedTarget = waCheck.normalized;
+    chatJid = normalizedTarget + '@s.whatsapp.net';
+    sendRes = sendWaViaRechat_(
+      normalizedTarget,
+      messageText,
+      config,
+      mediaUrl,
+      '',
+      Boolean(mediaUrl),
+      effectiveSession
+    );
+  }
+
+  if (!sendRes.ok) {
+    return { status: 'error', message: sendRes.detail || 'Gagal mengirim pesan WA.' };
+  }
+
+  const created = appendObrolanWaRow_(ss, {
+    sessionId: effectiveSession || (config.waProvider === 'wagate' ? config.wagateDefaultSessionId : 'rechat'),
+    deviceName: String(payload.deviceName || effectiveSession || (config.waProvider === 'wagate' ? 'WAGate' : 'ReChat')),
+    chatJid: chatJid,
+    noWa: normalizedTarget,
+    contactName: contactName || normalizedTarget,
+    isGroup: isGroup,
+    direction: 'out',
+    msgType: mediaUrl ? 'image' : 'text',
+    text: messageText || '[Media]',
+    mediaUrl: mediaUrl,
+    sentBy: adminUser ? (adminUser.nama || adminUser.noWa) : 'Admin',
+    status: 'Terkirim'
+  });
+  SpreadsheetApp.flush();
+
+  return {
+    status: 'success',
+    message: sendRes.detail || 'Pesan WA berhasil dikirim.',
+    data: { message: created }
+  };
+}
+
+function handleWAGateWebhook_(payload, e) {
+  let lock = null;
+  try {
+    const eventName = String((payload && payload.event) || '').trim();
+    if (eventName === 'webhook.test') {
+      return {
+        ok: true,
+        status: 'success',
+        message: 'Webhook WAGate DAIKITA aktif dan siap menerima pesan!'
+      };
+    }
+
+    const rlHook = checkRateLimit_('WEBHOOK_WAGATE', 'global', 180, 60);
+    if (!rlHook.allowed) {
+      return { status: 'error', code: 'RATE_LIMITED', message: 'Terlalu banyak permintaan webhook.' };
+    }
+
+    const expectedSecret = getScriptSecret_(SECRET_PROP_WEBHOOK_SECRET);
+    if (expectedSecret) {
+      const qParams = (e && e.parameter) ? e.parameter : {};
+      const providedSecret = String(
+        qParams.webhookToken ||
+        qParams.token ||
+        (payload && payload.webhookSecret) ||
+        (payload && payload.token) ||
+        ''
+      ).trim();
+      if (!providedSecret || !constantTimeEqual_(providedSecret, expectedSecret)) {
+        return { status: 'error', code: 'UNAUTHORIZED_WEBHOOK', message: 'Autentikasi webhook tidak valid.' };
+      }
+    }
+
+    const messageId = String(payload.messageId || '').trim();
+    const sessionId = String(payload.sessionId || '').trim();
+    const cache = CacheService.getScriptCache();
+    if (messageId) {
+      const dedupKey = 'WG_MSG_' + sha256Hex_(sessionId + '|' + messageId).substring(0, 32);
+      if (cache.get(dedupKey)) {
+        return { ok: true, status: 'success', message: 'Pesan duplikat diabaikan.' };
+      }
+      cache.put(dedupKey, '1', 600);
+    }
+
+    const rawFrom = String(payload.from || '').trim();
+    const rawSender = String(payload.sender || rawFrom).trim();
+    const isGroup = Boolean(payload.isGroup) || rawFrom.indexOf('@g.us') !== -1;
+    const senderDigits = safeNormalizeOrKeep_(rawSender.split('@')[0]);
+    const fromDigits = safeNormalizeOrKeep_(rawFrom.split('@')[0]);
+    const noWa = isGroup ? (senderDigits || rawFrom) : (fromDigits || senderDigits || rawFrom);
+    const chatJid = rawFrom || (noWa ? noWa + '@s.whatsapp.net' : '');
+    const pushName = sanitizeTextInput_(payload.pushName || noWa || 'Kontak WA', 100, false);
+    const msgType = String(payload.msgType || 'text').trim().substring(0, 40);
+    const textBody = String(payload.text || '').trim() || ('[' + msgType + ']');
+    const waktuStr = payload.timestamp
+      ? formatTimestamp_(new Date(payload.timestamp))
+      : formatTimestamp_(new Date());
+
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) {
+      return { status: 'error', message: 'Server sedang sibuk memproses pembaruan lain.' };
+    }
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    appendObrolanWaRow_(ss, {
+      messageId: messageId,
+      sessionId: sessionId,
+      deviceName: String(payload.deviceName || sessionId || 'WAGate'),
+      chatJid: chatJid,
+      noWa: noWa,
+      contactName: pushName,
+      isGroup: isGroup,
+      direction: 'in',
+      msgType: msgType,
+      text: textBody,
+      mediaUrl: '',
+      waktu: waktuStr,
+      sentBy: pushName,
+      status: 'Diterima'
+    });
+
+    // Bonus otomatis: jika pesan masuk berasal dari Grup WA Donatur target, tandai pengirim sbg Sudah Bergabung
+    if (isGroup && senderDigits && /^628\d{7,13}$/.test(senderDigits)) {
+      const config = loadConfigObject_(ss);
+      const targetGroupId = String(config.waGroupId || '').trim().toLowerCase();
+      if (targetGroupId && constantTimeEqual_(rawFrom.toLowerCase(), targetGroupId)) {
+        const donaturSheet = ss.getSheetByName(SHEET_NAMES.DONATUR);
+        if (donaturSheet && donaturSheet.getLastRow() > 1) {
+          const idxMap = getHeaderIndexMap_(donaturSheet);
+          if (idxMap.No_WA && idxMap.Status_Grup_WA) {
+            const colRange = donaturSheet.getRange(2, idxMap.No_WA, donaturSheet.getLastRow() - 1, 1);
+            const hit = colRange.createTextFinder(senderDigits).matchEntireCell(true).findNext();
+            if (hit) {
+              const rowNum = hit.getRow();
+              const currVal = normalizeStatusGrup_(donaturSheet.getRange(rowNum, idxMap.Status_Grup_WA).getValue());
+              if (currVal !== 'Sudah Bergabung') {
+                donaturSheet.getRange(rowNum, idxMap.Status_Grup_WA).setNumberFormat('@').setValue('Sudah Bergabung');
+                invalidateDonorLookupCache_(senderDigits);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    SpreadsheetApp.flush();
+    return {
+      ok: true,
+      status: 'success',
+      message: 'Pesan masuk WAGate berhasil dicatat ke Obrolan_WA.'
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      message: safeClientErrorMessage_(err, 'Gagal memproses webhook WAGate.')
+    };
+  } finally {
+    if (lock) {
+      try {
+        lock.releaseLock();
+      } catch (releaseErr) {
+        Logger.log('Gagal melepas lock webhook WAGate: ' + releaseErr);
+      }
+    }
+  }
+}
+

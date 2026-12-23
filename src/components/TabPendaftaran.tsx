@@ -102,14 +102,18 @@ export const TabPendaftaran: React.FC<TabPendaftaranProps> = ({
   const [registeredNotif, setRegisteredNotif] = useState<NotifDeliveryResult | null>(null);
   const [copiedRek, setCopiedRek] = useState<string | null>(null);
   const [showQrisZoom, setShowQrisZoom] = useState(false);
-  const [qrisImgSrc, setQrisImgSrc] = useState(() => normalizeDriveImageUrl(config.qrisUrl));
+  const [qrisFallbackTriedFor, setQrisFallbackTriedFor] = useState<string>('');
 
   const manualOverridePosRef = useRef<number | null>(null);
   const namaInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    setQrisImgSrc(normalizeDriveImageUrl(config.qrisUrl));
-  }, [config.qrisUrl]);
+  const qrisImgSrc = useMemo(() => {
+    if (!config.qrisUrl) return '';
+    if (qrisFallbackTriedFor === config.qrisUrl) {
+      return getDriveThumbnailFallback(config.qrisUrl) || normalizeDriveImageUrl(config.qrisUrl);
+    }
+    return normalizeDriveImageUrl(config.qrisUrl);
+  }, [config.qrisUrl, qrisFallbackTriedFor]);
 
   const wilayahOptions = useMemo<SearchableOption[]>(
     () =>
@@ -272,7 +276,7 @@ export const TabPendaftaran: React.FC<TabPendaftaranProps> = ({
   };
 
   const showRekeningCard = config.showRekening !== false && config.infoRekening.length > 0;
-  const showQrisCard = config.showQris && Boolean(config.qrisUrl);
+  const showQrisCard = config.showQris && Boolean(qrisImgSrc);
   const waGroupDisplayName = config.waGroupName || 'Donatur DAIKITA - Dakwah Pelosok';
 
   return (
@@ -828,8 +832,9 @@ export const TabPendaftaran: React.FC<TabPendaftaranProps> = ({
                 alt="QRIS Resmi"
                 referrerPolicy="no-referrer"
                 onError={() => {
-                  const fb = getDriveThumbnailFallback(config.qrisUrl);
-                  if (fb && qrisImgSrc !== fb) setQrisImgSrc(fb);
+                  if (qrisFallbackTriedFor !== config.qrisUrl) {
+                    setQrisFallbackTriedFor(config.qrisUrl);
+                  }
                 }}
                 className="w-auto max-w-full h-auto rounded-xl block"
               />
@@ -864,7 +869,7 @@ export const TabPendaftaran: React.FC<TabPendaftaranProps> = ({
         </div>
       </aside>
 
-      {showQrisZoom && config.qrisUrl && (
+      {showQrisZoom && qrisImgSrc && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
           role="dialog"

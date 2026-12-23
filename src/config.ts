@@ -1,11 +1,49 @@
 import {
   AdminAkses,
+  AdminTabKey,
   AutoReportScheduleConfig,
   EmailTemplateItem,
   LembagaConfig,
   Panitia,
   ReportTemplatesMap,
 } from './types';
+
+export const DEFAULT_WAGATE_BASE_URL = 'https://api.wa.wadahdigital.web.id';
+
+/** Menu default yang diizinkan untuk role Admin (Super Admin dapat mengubah show/hide kapan saja) */
+export const DEFAULT_ADMIN_MENUS: AdminTabKey[] = [
+  'dashboard',
+  'donatur',
+  'konfirmasi',
+  'verifikasi',
+  'mutasi',
+  'grup_wa',
+  'broadcast',
+  'obrolan_wa',
+  'perangkat_wa',
+  'riwayat_notifikasi',
+  'teks_notifikasi',
+];
+
+/** Semua menu yang bisa diatur show/hide untuk Admin (tidak termasuk akses_admin yg khusus Super Admin) */
+export const CONFIGURABLE_ADMIN_MENUS: {
+  key: AdminTabKey;
+  label: string;
+  group: 'utama' | 'wa';
+  description: string;
+}[] = [
+  { key: 'dashboard', label: 'Dashboard', group: 'utama', description: 'Ringkasan, grafik dana & laporan' },
+  { key: 'donatur', label: 'Donatur', group: 'utama', description: 'Daftar donatur tetap, tambah & export CSV' },
+  { key: 'konfirmasi', label: 'Konfirmasi', group: 'utama', description: 'Input konfirmasi donasi atas nama donatur' },
+  { key: 'verifikasi', label: 'Verifikasi', group: 'utama', description: 'Validasi bukti transfer masuk' },
+  { key: 'mutasi', label: 'Mutasi', group: 'utama', description: 'Mutasi dana masuk & export CSV' },
+  { key: 'perangkat_wa', label: 'Perangkat WA', group: 'wa', description: 'Kelola & hubungkan nomor WA (QR / Kode 8 Digit)' },
+  { key: 'obrolan_wa', label: 'Obrolan WA (Live Chat)', group: 'wa', description: 'Live chat pesan masuk & kirim pesan langsung' },
+  { key: 'broadcast', label: 'Broadcast & Riwayat', group: 'wa', description: 'Kirim pesan massal, flyer & pantau japri' },
+  { key: 'grup_wa', label: 'Grup WA', group: 'wa', description: 'Sinkronisasi anggota & status grup donatur' },
+  { key: 'riwayat_notifikasi', label: 'Riwayat Notifikasi', group: 'wa', description: 'Antrean pesan tertunda, jeda/hentikan draf' },
+  { key: 'teks_notifikasi', label: 'Teks & Notifikasi', group: 'wa', description: 'Edit teks tampilan, template WA & Email' },
+];
 
 /**
  * URL layanan sinkronisasi data default.
@@ -363,8 +401,14 @@ export const DEFAULT_CONFIG: LembagaConfig = {
     },
   ],
   enableWaNotif: true,
+  waProvider: 'rechat',
   waEndpointUrl: 'https://www.rechat.id/api/v1/messages',
   waApiKey: '',
+  wagateBaseUrl: DEFAULT_WAGATE_BASE_URL,
+  wagateApiToken: '',
+  wagateDefaultSessionId: '',
+  wagateConfigured: false,
+  adminDefaultMenus: DEFAULT_ADMIN_MENUS,
   waTemplates: DEFAULT_WA_TEMPLATES,
   waFollowupTemplates: DEFAULT_WA_FOLLOWUP_TEMPLATES,
   waFollowupDelaySec: 60,

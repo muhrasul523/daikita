@@ -174,14 +174,18 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
   // Rekening / QRIS state
   const [copiedRek, setCopiedRek] = useState<string | null>(null);
   const [showQrisZoom, setShowQrisZoom] = useState(false);
-  const [qrisImgSrc, setQrisImgSrc] = useState(() => normalizeDriveImageUrl(config.qrisUrl));
+  const [qrisFallbackTriedFor, setQrisFallbackTriedFor] = useState<string>('');
 
   const waInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    setQrisImgSrc(normalizeDriveImageUrl(config.qrisUrl));
-  }, [config.qrisUrl]);
+  const qrisImgSrc = useMemo(() => {
+    if (!config.qrisUrl) return '';
+    if (qrisFallbackTriedFor === config.qrisUrl) {
+      return getDriveThumbnailFallback(config.qrisUrl) || normalizeDriveImageUrl(config.qrisUrl);
+    }
+    return normalizeDriveImageUrl(config.qrisUrl);
+  }, [config.qrisUrl, qrisFallbackTriedFor]);
 
   // Apply prefill if routed from Pendaftaran
   useEffect(() => {
@@ -555,7 +559,7 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
   };
 
   const showRekeningBlock = Boolean(config.showRekening && config.infoRekening.length > 0);
-  const showQrisBlock = Boolean(config.showQris && config.qrisUrl);
+  const showQrisBlock = Boolean(config.showQris && qrisImgSrc);
   const hasSidebar = showRekeningBlock || showQrisBlock;
   const mainColClass = hasSidebar
     ? 'lg:col-span-8 glass-surface rounded-3xl p-5 sm:p-8 min-w-0'
@@ -660,8 +664,9 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
                 alt="QRIS Penyaluran Donasi Resmi"
                 referrerPolicy="no-referrer"
                 onError={() => {
-                  const fb = getDriveThumbnailFallback(config.qrisUrl);
-                  if (fb && qrisImgSrc !== fb) setQrisImgSrc(fb);
+                  if (qrisFallbackTriedFor !== config.qrisUrl) {
+                    setQrisFallbackTriedFor(config.qrisUrl);
+                  }
                 }}
                 className="w-auto max-w-full h-auto rounded-xl block"
               />
@@ -1249,7 +1254,7 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
                       className="flex flex-col sm:flex-row items-center gap-3 text-left"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {uploadFile.isPdf ? (
+                      {uploadFile.isPdf || !(uploadFile.previewUrl || uploadFile.base64) ? (
                         <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600">
                           <FileText className="h-7 w-7" />
                         </div>
@@ -1714,7 +1719,7 @@ export const PublicPembayaran: React.FC<PublicPembayaranProps> = ({
       )}
 
       {/* Modal Zoom QRIS */}
-      {showQrisZoom && config.qrisUrl && (
+      {showQrisZoom && qrisImgSrc && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
           role="dialog"

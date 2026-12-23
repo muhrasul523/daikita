@@ -23,6 +23,7 @@ import {
   Save,
   Search,
   Send,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -52,6 +53,7 @@ import {
   TransaksiDonasi,
   UploadFlyerPayload,
   UploadFlyerResult,
+  WAGateDevice,
 } from '../types';
 import {
   buildGroupInviteMessage,
@@ -85,6 +87,7 @@ interface TabBroadcastProps {
   transaksiList: TransaksiDonasi[];
   antreanPesan: ScheduledMessageItem[];
   japriStats?: Record<string, JapriStatEntry>;
+  waDevices?: WAGateDevice[];
   connectionStatus: 'connected' | 'local' | 'error';
   onSendBroadcastSingle: (
     payload: SendBroadcastSinglePayload
@@ -241,6 +244,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
   transaksiList,
   antreanPesan,
   japriStats,
+  waDevices = [],
   connectionStatus,
   onSendBroadcastSingle,
   onUploadFlyer,
@@ -336,6 +340,27 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
   });
   const [previewDonorId, setPreviewDonorId] = useState<string>('');
   const [copiedPreview, setCopiedPreview] = useState(false);
+  const [selectedWaSessionId, setSelectedWaSessionId] = useState<string>('');
+
+  const isWaGateActive = config.waProvider === 'wagate';
+
+  useEffect(() => {
+    if (!isWaGateActive) return;
+    const validIds = new Set(waDevices.map((d) => d.sessionId));
+    if (selectedWaSessionId && validIds.has(selectedWaSessionId)) return;
+    if (config.wagateDefaultSessionId && validIds.has(config.wagateDefaultSessionId)) {
+      setSelectedWaSessionId(config.wagateDefaultSessionId);
+      return;
+    }
+    const connected = waDevices.find((d) => d.status === 'connected');
+    if (connected) {
+      setSelectedWaSessionId(connected.sessionId);
+    } else if (waDevices.length > 0) {
+      setSelectedWaSessionId(waDevices[0].sessionId);
+    } else {
+      setSelectedWaSessionId(config.wagateDefaultSessionId || '');
+    }
+  }, [isWaGateActive, waDevices, config.wagateDefaultSessionId, selectedWaSessionId]);
 
   // Live Broadcast Execution State
   const [isSendingLive, setIsSendingLive] = useState(false);
@@ -358,13 +383,15 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const [queueSortField, setQueueSortField] = useState<QueueSortField>('jadwal');
   const [queueSortDir, setQueueSortDir] = useState<'asc' | 'desc'>('desc');
-  const [qrisPreviewSrc, setQrisPreviewSrc] = useState(() =>
-    normalizeDriveImageUrl(config.qrisUrl)
-  );
+  const [qrisFallbackTriedFor, setQrisFallbackTriedFor] = useState<string>('');
 
-  useEffect(() => {
-    setQrisPreviewSrc(normalizeDriveImageUrl(config.qrisUrl));
-  }, [config.qrisUrl]);
+  const qrisPreviewSrc = useMemo(() => {
+    if (!config.qrisUrl) return '';
+    if (qrisFallbackTriedFor === config.qrisUrl) {
+      return getDriveThumbnailFallback(config.qrisUrl) || normalizeDriveImageUrl(config.qrisUrl);
+    }
+    return normalizeDriveImageUrl(config.qrisUrl);
+  }, [config.qrisUrl, qrisFallbackTriedFor]);
 
   useEffect(() => {
     setInviteTemplatesDraft(
@@ -1467,6 +1494,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
         return;
       }
 
+      const activeSessionId = isWaGateActive ? selectedWaSessionId || undefined : undefined;
       const items: ScheduleBroadcastItemPayload[] = allSelectedRecipients.map((recipient, idx) => {
         const sendAt = new Date(startDt.getTime() + idx * safeDelay * 1000);
         return {
@@ -1477,6 +1505,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
           mediaUrl,
           jadwalKirim: formatServerScheduleStr(sendAt),
           jenisPesan,
+          sessionId: activeSessionId,
         };
       });
 
@@ -1549,6 +1578,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
         sendEmailReminder: Boolean(alsoSendEmail && recipient.hasEmail && donor.email),
         emailSubject,
         emailBody,
+        sessionId: isWaGateActive ? selectedWaSessionId || undefined : undefined,
       });
 
       if (res.ok) sent += 1;
@@ -2971,15 +3001,16 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
               />
 
               {mediaMode === 'qris' &&
-                (config.qrisUrl ? (
+                (qrisPreviewSrc ? (
                   <div className="flex items-center gap-2">
                     <img
                       src={qrisPreviewSrc}
                       alt="QRIS"
                       referrerPolicy="no-referrer"
                       onError={() => {
-                        const fb = getDriveThumbnailFallback(config.qrisUrl);
-                        if (fb && qrisPreviewSrc !== fb) setQrisPreviewSrc(fb);
+                        if (qrisFallbackTriedFor !== config.qrisUrl) {
+                          setQrisFallbackTriedFor(config.qrisUrl);
+                        }
                       }}
                       className="h-14 w-auto max-w-[96px] rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0"
                     />
@@ -2997,11 +3028,13 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                 <div className="space-y-2">
                   {uploadedFlyer ? (
                     <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/50 dark:bg-emerald-950/30 p-2">
-                      <img
-                        src={uploadedFlyer.previewSrc}
-                        alt={uploadedFlyer.fileName}
-                        className="h-12 w-12 rounded-lg object-cover bg-white border border-slate-200 shrink-0"
-                      />
+                      {uploadedFlyer.previewSrc && (
+                        <img
+                          src={uploadedFlyer.previewSrc}
+                          alt={uploadedFlyer.fileName}
+                          className="h-12 w-12 rounded-lg object-cover bg-white border border-slate-200 shrink-0"
+                        />
+                      )}
                       <div className="min-w-0 flex-1">
                         <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
                           {uploadedFlyer.fileName}
@@ -3093,6 +3126,44 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
 
           {/* Pengaturan Jeda / Delay & Mode Jadwal */}
           <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3.5">
+            {isWaGateActive && (
+              <div className="pb-3 border-b border-slate-200/70 dark:border-slate-700/70 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="broadcast-wagate-device"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Perangkat WA Pengirim (WAGate)</span>
+                  </label>
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {waDevices.filter((d) => d.status === 'connected').length} perangkat terhubung
+                  </span>
+                </div>
+                {waDevices.length > 0 ? (
+                  <select
+                    id="broadcast-wagate-device"
+                    value={selectedWaSessionId}
+                    onChange={(e) => setSelectedWaSessionId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  >
+                    {waDevices.map((dev) => (
+                      <option key={dev.sessionId} value={dev.sessionId}>
+                        {dev.deviceName || dev.sessionId} {dev.phoneNumber ? `(+${dev.phoneNumber})` : ''} —{' '}
+                        {dev.status === 'connected' ? 'Terhubung' : dev.status}
+                        {dev.sessionId === config.wagateDefaultSessionId ? ' (Utama)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    Belum ada perangkat WA terhubung untuk akun ini. Hubungkan perangkat di menu{' '}
+                    <strong>Perangkat WA</strong> terlebih dahulu.
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">

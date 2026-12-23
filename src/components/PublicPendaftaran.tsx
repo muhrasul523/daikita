@@ -157,7 +157,7 @@ export const PublicPendaftaran: React.FC<PublicPendaftaranProps> = ({
 
   const [copiedRek, setCopiedRek] = useState<string | null>(null);
   const [showQrisZoom, setShowQrisZoom] = useState(false);
-  const [qrisImgSrc, setQrisImgSrc] = useState(() => normalizeDriveImageUrl(config.qrisUrl));
+  const [qrisFallbackTriedFor, setQrisFallbackTriedFor] = useState<string>('');
 
   const manualOverridePosRef = useRef<number | null>(null);
   const namaInputRef = useRef<HTMLInputElement | null>(null);
@@ -172,13 +172,17 @@ export const PublicPendaftaran: React.FC<PublicPendaftaranProps> = ({
     return /^grup\s+whatsapp/i.test(raw) ? raw : `Grup WhatsApp "${raw}"`;
   }, [config.waGroupName]);
 
-  const showRekeningBlock = Boolean(config.showRekening && config.infoRekening.length > 0);
-  const showQrisBlock = Boolean(config.showQris && config.qrisUrl);
-  const hasSidebar = showRekeningBlock || showQrisBlock;
+  const qrisImgSrc = useMemo(() => {
+    if (!config.qrisUrl) return '';
+    if (qrisFallbackTriedFor === config.qrisUrl) {
+      return getDriveThumbnailFallback(config.qrisUrl) || normalizeDriveImageUrl(config.qrisUrl);
+    }
+    return normalizeDriveImageUrl(config.qrisUrl);
+  }, [config.qrisUrl, qrisFallbackTriedFor]);
 
-  useEffect(() => {
-    setQrisImgSrc(normalizeDriveImageUrl(config.qrisUrl));
-  }, [config.qrisUrl]);
+  const showRekeningBlock = Boolean(config.showRekening && config.infoRekening.length > 0);
+  const showQrisBlock = Boolean(config.showQris && qrisImgSrc);
+  const hasSidebar = showRekeningBlock || showQrisBlock;
 
   useEffect(() => {
     if (initialWa && initialWa.trim()) {
@@ -605,8 +609,9 @@ export const PublicPendaftaran: React.FC<PublicPendaftaranProps> = ({
                 alt="QRIS Penyaluran Donasi Resmi"
                 referrerPolicy="no-referrer"
                 onError={() => {
-                  const fb = getDriveThumbnailFallback(config.qrisUrl);
-                  if (fb && qrisImgSrc !== fb) setQrisImgSrc(fb);
+                  if (qrisFallbackTriedFor !== config.qrisUrl) {
+                    setQrisFallbackTriedFor(config.qrisUrl);
+                  }
                 }}
                 className="w-auto max-w-full h-auto rounded-xl block"
               />
@@ -1650,7 +1655,7 @@ export const PublicPendaftaran: React.FC<PublicPendaftaranProps> = ({
       )}
 
       {/* Modal Zoom QRIS */}
-      {showQrisZoom && config.qrisUrl && (
+      {showQrisZoom && qrisImgSrc && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
           role="dialog"

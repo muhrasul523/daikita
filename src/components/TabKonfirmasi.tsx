@@ -122,13 +122,17 @@ export const TabKonfirmasi: React.FC<TabKonfirmasiProps> = ({
   } | null>(null);
   const [copiedRek, setCopiedRek] = useState<string | null>(null);
   const [showQrisZoom, setShowQrisZoom] = useState(false);
-  const [qrisImgSrc, setQrisImgSrc] = useState(() => normalizeDriveImageUrl(config.qrisUrl));
+  const [qrisFallbackTriedFor, setQrisFallbackTriedFor] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    setQrisImgSrc(normalizeDriveImageUrl(config.qrisUrl));
-  }, [config.qrisUrl]);
+  const qrisImgSrc = useMemo(() => {
+    if (!config.qrisUrl) return '';
+    if (qrisFallbackTriedFor === config.qrisUrl) {
+      return getDriveThumbnailFallback(config.qrisUrl) || normalizeDriveImageUrl(config.qrisUrl);
+    }
+    return normalizeDriveImageUrl(config.qrisUrl);
+  }, [config.qrisUrl, qrisFallbackTriedFor]);
 
   const diinputOlehLabel = adminName ? `Admin (${adminName})` : 'Admin';
 
@@ -576,7 +580,7 @@ export const TabKonfirmasi: React.FC<TabKonfirmasiProps> = ({
   };
 
   const showRekeningCard = config.showRekening !== false && config.infoRekening.length > 0;
-  const showQrisCard = config.showQris && Boolean(config.qrisUrl);
+  const showQrisCard = config.showQris && Boolean(qrisImgSrc);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1204,7 +1208,7 @@ export const TabKonfirmasi: React.FC<TabKonfirmasiProps> = ({
                     : 'border-emerald-200/80 dark:border-emerald-800/80 bg-white/90 dark:bg-slate-900/85'
                 }`}
               >
-                {uploadFile.isPdf ? (
+                {uploadFile.isPdf || !uploadFile.previewUrl ? (
                   <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
                     <FileText className="h-7 w-7" />
                   </div>
@@ -1374,8 +1378,9 @@ export const TabKonfirmasi: React.FC<TabKonfirmasiProps> = ({
                 alt="QRIS Pembayaran Resmi"
                 referrerPolicy="no-referrer"
                 onError={() => {
-                  const fb = getDriveThumbnailFallback(config.qrisUrl);
-                  if (fb && qrisImgSrc !== fb) setQrisImgSrc(fb);
+                  if (qrisFallbackTriedFor !== config.qrisUrl) {
+                    setQrisFallbackTriedFor(config.qrisUrl);
+                  }
                 }}
                 className="w-auto max-w-full h-auto rounded-xl block"
               />
@@ -1390,7 +1395,7 @@ export const TabKonfirmasi: React.FC<TabKonfirmasiProps> = ({
         )}
       </aside>
 
-      {showQrisZoom && config.qrisUrl && (
+      {showQrisZoom && qrisImgSrc && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
           role="dialog"

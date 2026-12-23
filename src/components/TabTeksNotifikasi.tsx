@@ -966,8 +966,10 @@ export const TabTeksNotifikasi: React.FC<TabTeksNotifikasiProps> = ({
   };
 
   const resolvedFaviconPreview = useMemo(() => {
-    if (faviconUrl.trim()) return normalizeDriveImageUrl(faviconUrl.trim());
-    if (config.logoUrl) return normalizeDriveImageUrl(config.logoUrl);
+    const fromFavicon = faviconUrl.trim() ? normalizeDriveImageUrl(faviconUrl.trim()) : '';
+    if (fromFavicon) return fromFavicon;
+    const fromLogo = config.logoUrl ? normalizeDriveImageUrl(config.logoUrl) : '';
+    if (fromLogo) return fromLogo;
     return './favicon.png';
   }, [faviconUrl, config.logoUrl]);
 

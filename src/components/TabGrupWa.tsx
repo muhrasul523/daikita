@@ -14,6 +14,7 @@ import {
   Search,
   Send,
   Settings2,
+  Smartphone,
   Sparkles,
   Upload,
   UserCheck,
@@ -21,6 +22,7 @@ import {
   Users,
   Webhook,
 } from 'lucide-react';
+import { fetchWAGateGroups } from '../services/api';
 import {
   Donatur,
   LembagaConfig,
@@ -29,6 +31,8 @@ import {
   SendBroadcastSinglePayload,
   StatusGrupWa,
   SyncGroupMembersResult,
+  WAGateDevice,
+  WAGateGroup,
 } from '../types';
 import {
   buildGroupInviteMessage,
@@ -47,6 +51,8 @@ interface TabGrupWaProps {
   isLoading: boolean;
   connectionStatus: 'connected' | 'local' | 'error';
   gasUrl?: string;
+  adminToken?: string;
+  waDevices?: WAGateDevice[];
   onUpdateStatusGrup: (
     idDonatur: string,
     statusGrupWa: StatusGrupWa,
@@ -56,6 +62,7 @@ interface TabGrupWaProps {
   onSyncGroupMembers: (options?: {
     memberPhones?: string[];
     markOthersNotJoined?: boolean;
+    sessionId?: string;
   }) => Promise<{ ok: boolean; message: string; result?: SyncGroupMembersResult }>;
   onSendBroadcastSingle: (
     payload: SendBroadcastSinglePayload
@@ -79,6 +86,8 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
   isLoading,
   connectionStatus,
   gasUrl,
+  adminToken,
+  waDevices = [],
   onUpdateStatusGrup,
   onBulkUpdateStatusGrup,
   onSyncGroupMembers,
@@ -114,6 +123,61 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
     message: string;
     result?: SyncGroupMembersResult;
   } | null>(null);
+
+  // WAGate Device & Group Browser
+  const isWaGateActive = config.waProvider === 'wagate';
+  const [selectedWaSessionId, setSelectedWaSessionId] = useState<string>('');
+  const [showWaGateGroups, setShowWaGateGroups] = useState(false);
+  const [waGateGroups, setWaGateGroups] = useState<WAGateGroup[]>([]);
+  const [isLoadingWaGateGroups, setIsLoadingWaGateGroups] = useState(false);
+  const [copiedGroupId, setCopiedGroupId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isWaGateActive) return;
+    const validIds = new Set(waDevices.map((d) => d.sessionId));
+    if (selectedWaSessionId && validIds.has(selectedWaSessionId)) return;
+    if (config.wagateDefaultSessionId && validIds.has(config.wagateDefaultSessionId)) {
+      setSelectedWaSessionId(config.wagateDefaultSessionId);
+      return;
+    }
+    const connected = waDevices.find((d) => d.status === 'connected');
+    if (connected) {
+      setSelectedWaSessionId(connected.sessionId);
+    } else if (waDevices.length > 0) {
+      setSelectedWaSessionId(waDevices[0].sessionId);
+    } else {
+      setSelectedWaSessionId(config.wagateDefaultSessionId || '');
+    }
+  }, [isWaGateActive, waDevices, config.wagateDefaultSessionId, selectedWaSessionId]);
+
+  const handleLoadWaGateGroups = async () => {
+    if (!gasUrl || !adminToken) return;
+    setShowWaGateGroups(true);
+    setIsLoadingWaGateGroups(true);
+    const res = await fetchWAGateGroups(gasUrl, selectedWaSessionId || '', adminToken);
+    setIsLoadingWaGateGroups(false);
+    if (res.status === 'success' && res.data) {
+      setWaGateGroups(res.data.groups || []);
+      onNotify(
+        'success',
+        `${(res.data.groups || []).length} grup WA ditemukan`,
+        'Salin ID Grup untuk dipasang di Pengaturan → ID Grup WA.'
+      );
+    } else {
+      onNotify('error', 'Gagal memuat daftar grup WAGate', res.message);
+    }
+  };
+
+  const handleCopyWaGateGroupId = async (groupId: string) => {
+    try {
+      await navigator.clipboard.writeText(groupId);
+      setCopiedGroupId(groupId);
+      onNotify('success', 'ID Grup disalin', groupId);
+      setTimeout(() => setCopiedGroupId(null), 2000);
+    } catch {
+      onNotify('error', 'Gagal menyalin ID Grup.');
+    }
+  };
 
   const extractedScrabPhones = useMemo(
     () => extractPhoneNumbersFromText(scrabText),
@@ -312,6 +376,7 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
       noWa: d.noWa,
       messageText: text,
       jenisPesan: 'Undangan Grup WA',
+      sessionId: isWaGateActive ? selectedWaSessionId || undefined : undefined,
     });
     setSendingWaId(null);
     if (res.ok) {
@@ -324,7 +389,10 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
   const handleAutoSyncApi = async () => {
     setIsSyncingApi(true);
     setLastSyncBanner(null);
-    const res = await onSyncGroupMembers({ markOthersNotJoined });
+    const res = await onSyncGroupMembers({
+      markOthersNotJoined,
+      sessionId: isWaGateActive ? selectedWaSessionId || undefined : undefined,
+    });
     setIsSyncingApi(false);
     setLastSyncBanner(res);
     if (!res.ok) {
@@ -529,6 +597,103 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
             </button>
           </div>
         </div>
+
+        {isWaGateActive && (
+          <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/45 dark:bg-emerald-950/25 p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <Smartphone className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <label
+                  htmlFor="grupwa-wagate-device"
+                  className="text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                >
+                  Perangkat WA (WAGate):
+                </label>
+                {waDevices.length > 0 ? (
+                  <select
+                    id="grupwa-wagate-device"
+                    value={selectedWaSessionId}
+                    onChange={(e) => setSelectedWaSessionId(e.target.value)}
+                    className="flex-1 max-w-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  >
+                    {waDevices.map((dev) => (
+                      <option key={dev.sessionId} value={dev.sessionId}>
+                        {dev.deviceName || dev.sessionId} {dev.phoneNumber ? `(+${dev.phoneNumber})` : ''} —{' '}
+                        {dev.status === 'connected' ? 'Terhubung' : dev.status}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                    Belum ada perangkat terhubung
+                  </span>
+                )}
+              </div>
+              {connectionStatus === 'connected' && (
+                <button
+                  type="button"
+                  disabled={isLoadingWaGateGroups}
+                  onClick={() => void handleLoadWaGateGroups()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-slate-700 disabled:opacity-60 whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  {isLoadingWaGateGroups ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Users className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>{isLoadingWaGateGroups ? 'Memuat Grup...' : 'Lihat Daftar Grup WA'}</span>
+                </button>
+              )}
+            </div>
+
+            {showWaGateGroups && (
+              <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/60 space-y-2">
+                {waGateGroups.length === 0 ? (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {isLoadingWaGateGroups
+                      ? 'Mengambil daftar grup dari perangkat WA...'
+                      : 'Tidak ada grup yang terdeteksi pada perangkat terpilih.'}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                    {waGateGroups.map((grp) => (
+                      <div
+                        key={grp.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/80 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {grp.subject || 'Grup Tanpa Nama'}
+                          </p>
+                          <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                            {grp.id} · {grp.size} anggota
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyWaGateGroupId(grp.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-400 shrink-0 cursor-pointer"
+                        >
+                          {copiedGroupId === grp.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-600" />
+                              <span>Disalin</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Salin ID</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {lastSyncBanner && (
           <div

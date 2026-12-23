@@ -1,40 +1,60 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   Edit3,
+  Eye,
+  EyeOff,
   Link2,
   Loader2,
   Plus,
+  Save,
   Shield,
   ShieldCheck,
+  Sliders,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
-import { APP_ADMIN_URL, APP_BAYAR_URL, APP_PUBLIC_URL } from '../config';
+import {
+  APP_ADMIN_URL,
+  APP_BAYAR_URL,
+  APP_PUBLIC_URL,
+  CONFIGURABLE_ADMIN_MENUS,
+  DEFAULT_ADMIN_MENUS,
+} from '../config';
 import {
   AdminAkses,
   AdminRole,
+  AdminTabKey,
+  LembagaConfig,
   PageSizeOption,
   SaveAdminAksesPayload,
   StatusAktif,
+  WAGateDevice,
 } from '../types';
 import { formatWADisplay, validateAndNormalizeWA } from '../utils/formatters';
 import { PaginationBar, slicePaginated } from './PaginationBar';
 
 interface TabAdminAksesProps {
+  config: LembagaConfig;
+  waDevices: WAGateDevice[];
   adminAksesList: AdminAkses[];
   currentAdminWa: string;
   onSaveAdminAkses: (payload: SaveAdminAksesPayload) => Promise<boolean>;
   onDeleteAdminAkses: (noWa: string) => Promise<boolean>;
+  onSaveAdminDefaultMenus: (menus: AdminTabKey[]) => Promise<boolean>;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
 export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
+  config,
+  waDevices,
   adminAksesList,
   currentAdminWa,
   onSaveAdminAkses,
   onDeleteAdminAkses,
+  onSaveAdminDefaultMenus,
   onNotify,
 }) => {
   const [editingOriginalWa, setEditingOriginalWa] = useState<string | null>(null);
@@ -43,11 +63,37 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
   const [role, setRole] = useState<AdminRole>('Admin');
   const [status, setStatus] = useState<StatusAktif>('Aktif');
   const [catatan, setCatatan] = useState('');
+  const [menuMode, setMenuMode] = useState<'default' | 'custom'>('default');
+  const [selectedMenus, setSelectedMenus] = useState<AdminTabKey[]>([]);
+  const [deviceMode, setDeviceMode] = useState<'all' | 'custom'>('all');
+  const [selectedWaSessions, setSelectedWaSessions] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [deletingWa, setDeletingWa] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+
+  // Pengaturan Default Show / Hide Menu untuk Role Admin
+  const [defaultMenusDraft, setDefaultMenusDraft] = useState<AdminTabKey[]>(() =>
+    config.adminDefaultMenus && config.adminDefaultMenus.length > 0
+      ? [...config.adminDefaultMenus]
+      : [...DEFAULT_ADMIN_MENUS]
+  );
+  const [isSavingDefaultMenus, setIsSavingDefaultMenus] = useState(false);
+
+  useEffect(() => {
+    setDefaultMenusDraft(
+      config.adminDefaultMenus && config.adminDefaultMenus.length > 0
+        ? [...config.adminDefaultMenus]
+        : [...DEFAULT_ADMIN_MENUS]
+    );
+  }, [config.adminDefaultMenus]);
+
+  const deviceNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    waDevices.forEach((d) => map.set(d.sessionId, d.deviceName || d.sessionId));
+    return map;
+  }, [waDevices]);
 
   const waCheck = useMemo(() => validateAndNormalizeWA(noWa), [noWa]);
   const paginatedAdmins = useMemo(
@@ -72,6 +118,10 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
     setRole('Admin');
     setStatus('Aktif');
     setCatatan('');
+    setMenuMode('default');
+    setSelectedMenus([]);
+    setDeviceMode('all');
+    setSelectedWaSessions([]);
   };
 
   const handleEdit = (item: AdminAkses) => {
@@ -81,6 +131,41 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
     setRole(item.role);
     setStatus(item.status);
     setCatatan(item.catatan || '');
+    const customMenus = item.allowedMenus && item.allowedMenus.length > 0 ? item.allowedMenus : [];
+    setMenuMode(customMenus.length > 0 ? 'custom' : 'default');
+    setSelectedMenus(customMenus.length > 0 ? [...customMenus] : [...defaultMenusDraft]);
+    const customSessions =
+      item.allowedWaSessions && item.allowedWaSessions.length > 0 ? item.allowedWaSessions : [];
+    setDeviceMode(customSessions.length > 0 ? 'custom' : 'all');
+    setSelectedWaSessions([...customSessions]);
+  };
+
+  const toggleDefaultMenu = (key: AdminTabKey) => {
+    setDefaultMenusDraft((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const handleSaveDefaultMenus = async () => {
+    if (defaultMenusDraft.length === 0) {
+      onNotify('error', 'Minimal 1 menu harus aktif', 'Role Admin memerlukan setidaknya satu menu.');
+      return;
+    }
+    setIsSavingDefaultMenus(true);
+    await onSaveAdminDefaultMenus(defaultMenusDraft);
+    setIsSavingDefaultMenus(false);
+  };
+
+  const toggleCustomMenu = (key: AdminTabKey) => {
+    setSelectedMenus((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const toggleCustomSession = (sessionId: string) => {
+    setSelectedWaSessions((prev) =>
+      prev.includes(sessionId) ? prev.filter((s) => s !== sessionId) : [...prev, sessionId]
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -101,6 +186,14 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
       onNotify('error', 'Nama wajib diisi');
       return;
     }
+    if (role === 'Admin' && menuMode === 'custom' && selectedMenus.length === 0) {
+      onNotify(
+        'error',
+        'Pilih minimal 1 menu khusus',
+        'Atau ubah ke opsi "Ikuti Default Admin".'
+      );
+      return;
+    }
 
     setIsSaving(true);
     const ok = await onSaveAdminAkses({
@@ -110,6 +203,8 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
       role,
       status,
       catatan: catatan.trim(),
+      allowedMenus: role === 'Admin' && menuMode === 'custom' ? selectedMenus : [],
+      allowedWaSessions: role === 'Admin' && deviceMode === 'custom' ? selectedWaSessions : [],
     });
     setIsSaving(false);
 
@@ -160,11 +255,87 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
           Kelola Akses Admin &amp; Super Admin
         </h1>
         <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 safe-wrap">
-          Daftar nomor HP yang berhak masuk ke Portal Pengurus. Perubahan di halaman ini langsung
-          tersimpan ke sheet <strong>Akses_Admin</strong> (dan juga dapat diedit langsung dari
-          Google Sheets).
+          Daftar nomor HP yang berhak masuk ke Portal Pengurus, kontrol tampil/sembunyi menu WA &amp;
+          operasional untuk role Admin, serta pembatasan perangkat WA per akun.
         </p>
       </div>
+
+      {/* Kontrol Show / Hide Menu Default Role Admin */}
+      <section className="glass-surface rounded-3xl p-5 sm:p-6 space-y-4 border border-emerald-200/80 dark:border-emerald-800/70">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+              <Sliders className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                Pengaturan Tampil / Sembunyi Menu Role Admin (Default)
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 safe-wrap">
+                Atur menu mana saja yang boleh diakses oleh seluruh akun role <strong>Admin</strong>{' '}
+                (misalnya sembunyikan <strong>Obrolan WA</strong> atau <strong>Perangkat WA</strong>
+                ). Pengaturan khusus per-Admin tetap bisa diatur di form sebelah kiri.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isSavingDefaultMenus}
+            onClick={() => void handleSaveDefaultMenus()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isSavingDefaultMenus ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            ) : (
+              <Save className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>{isSavingDefaultMenus ? 'Menyimpan...' : 'Simpan Menu Default Admin'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {(['utama', 'wa'] as const).map((groupName) => {
+            const items = CONFIGURABLE_ADMIN_MENUS.filter((m) => m.group === groupName);
+            return (
+              <div
+                key={groupName}
+                className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/70 dark:bg-slate-900/50 p-3.5 space-y-2.5"
+              >
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {groupName === 'wa' ? 'Menu WhatsApp & WAGate' : 'Menu Operasional Utama'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {items.map((menu) => {
+                    const active = defaultMenusDraft.includes(menu.key);
+                    return (
+                      <button
+                        key={menu.key}
+                        type="button"
+                        onClick={() => toggleDefaultMenu(menu.key)}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'border-emerald-400 dark:border-emerald-700 bg-emerald-50/85 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-100'
+                            : 'border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold truncate">{menu.label}</p>
+                          <p className="text-[10px] opacity-80 truncate">{menu.description}</p>
+                        </div>
+                        {active ? (
+                          <Eye className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        ) : (
+                          <EyeOff className="h-4 w-4 text-slate-400 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Ringkasan & Tautan Portal */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -333,6 +504,144 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
               />
             </div>
 
+            {role === 'Admin' && (
+              <div className="space-y-3 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 p-3.5">
+                {/* Kontrol Menu Khusus Per-Admin */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      Hak Akses Menu Akun Ini
+                    </span>
+                    <div className="inline-flex rounded-lg bg-slate-200/80 dark:bg-slate-900/80 p-0.5 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setMenuMode('default')}
+                        className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                          menuMode === 'default'
+                            ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Ikuti Default
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuMode('custom');
+                          if (selectedMenus.length === 0) {
+                            setSelectedMenus([...defaultMenusDraft]);
+                          }
+                        }}
+                        className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                          menuMode === 'custom'
+                            ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Pilih Khusus
+                      </button>
+                    </div>
+                  </div>
+                  {menuMode === 'custom' && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      {CONFIGURABLE_ADMIN_MENUS.map((m) => {
+                        const checked = selectedMenus.includes(m.key);
+                        return (
+                          <label
+                            key={m.key}
+                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${
+                              checked
+                                ? 'border-emerald-400 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleCustomMenu(m.key)}
+                              className="rounded accent-emerald-600"
+                            />
+                            <span className="truncate">{m.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pembatasan Perangkat WA (WAGate) */}
+                {(waDevices.length > 0 || selectedWaSessions.length > 0) && (
+                  <div className="space-y-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 dark:text-slate-200">
+                        <Smartphone className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        <span>Perangkat WA Diizinkan</span>
+                      </span>
+                      <div className="inline-flex rounded-lg bg-slate-200/80 dark:bg-slate-900/80 p-0.5 text-[11px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setDeviceMode('all')}
+                          className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                            deviceMode === 'all'
+                              ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Semua
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeviceMode('custom')}
+                          className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                            deviceMode === 'custom'
+                              ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-200 shadow-sm'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Batasi
+                        </button>
+                      </div>
+                    </div>
+                    {deviceMode === 'custom' && (
+                      <div className="space-y-1.5 pt-1">
+                        {waDevices.map((dev) => {
+                          const checked = selectedWaSessions.includes(dev.sessionId);
+                          return (
+                            <label
+                              key={dev.sessionId}
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${
+                                checked
+                                  ? 'border-emerald-400 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleCustomSession(dev.sessionId)}
+                                  className="rounded accent-emerald-600"
+                                />
+                                <span className="truncate">{dev.deviceName || dev.sessionId}</span>
+                              </span>
+                              <span className="text-[10px] font-mono opacity-75 shrink-0">
+                                {dev.phoneNumber ? `+${dev.phoneNumber}` : dev.sessionId}
+                              </span>
+                            </label>
+                          );
+                        })}
+                        {waDevices.length === 0 && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Belum ada daftar perangkat WAGate yang termuat.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={isSaving}
@@ -461,6 +770,22 @@ export const TabAdminAkses: React.FC<TabAdminAksesProps> = ({
                               <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
                                 {item.catatan}
                               </p>
+                            )}
+                            {item.role === 'Admin' && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                                <span className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-slate-600 dark:text-slate-300">
+                                  {item.allowedMenus && item.allowedMenus.length > 0
+                                    ? `Menu khusus (${item.allowedMenus.length})`
+                                    : 'Menu default Admin'}
+                                </span>
+                                <span className="rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 px-2 py-0.5 text-emerald-800 dark:text-emerald-300">
+                                  {item.allowedWaSessions && item.allowedWaSessions.length > 0
+                                    ? `WA: ${item.allowedWaSessions
+                                        .map((id) => deviceNameMap.get(id) || id)
+                                        .join(', ')}`
+                                    : 'WA: Semua perangkat'}
+                                </span>
+                              </div>
                             )}
                           </td>
 

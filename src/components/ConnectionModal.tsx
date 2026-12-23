@@ -22,6 +22,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Upload,
   Users,
@@ -31,6 +32,7 @@ import gasCodeSource from '../../backend/Code.gs?raw';
 import {
   DEFAULT_EMAIL_TEMPLATE_DAFTAR,
   DEFAULT_EMAIL_TEMPLATE_REMINDER,
+  DEFAULT_WAGATE_BASE_URL,
   DEFAULT_WA_FOLLOWUP_TEMPLATES,
   DEFAULT_WA_INVITE_TEMPLATES,
   DEFAULT_WA_MANUAL_CONFIRM_TEMPLATE,
@@ -44,6 +46,7 @@ import {
   RekeningInfo,
   SavePengaturanPayload,
   TestNotificationPayload,
+  WaProviderType,
 } from '../types';
 import { isValidGasUrl, pingGasConnection } from '../services/api';
 import {
@@ -199,11 +202,20 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   );
   const [catatanPembayaran, setCatatanPembayaran] = useState(config.catatanPembayaran || '');
 
-  // State Notifikasi WA (ReChat / MiPos), Grup WA Donatur, Grup WA Admin & Email Alias
+  // State Notifikasi WA (ReChat / WAGate), Grup WA Donatur, Grup WA Admin & Email Alias
   const [enableWaNotif, setEnableWaNotif] = useState<boolean>(config.enableWaNotif);
+  const [waProvider, setWaProvider] = useState<WaProviderType>(config.waProvider || 'rechat');
   const [waEndpointUrl, setWaEndpointUrl] = useState(config.waEndpointUrl);
   const [waApiKey, setWaApiKey] = useState(config.waApiKey || '');
   const [showWaKey, setShowWaKey] = useState(false);
+  const [wagateBaseUrl, setWAGateBaseUrl] = useState(
+    config.wagateBaseUrl || DEFAULT_WAGATE_BASE_URL
+  );
+  const [wagateApiToken, setWAGateApiToken] = useState(config.wagateApiToken || '');
+  const [wagateDefaultSessionId, setWAGateDefaultSessionId] = useState(
+    config.wagateDefaultSessionId || ''
+  );
+  const [showWAGateToken, setShowWAGateToken] = useState(false);
   const [waTemplateSubTab, setWaTemplateSubTab] = useState<
     'daftar' | 'followup' | 'reminder' | 'ajakan'
   >('daftar');
@@ -304,8 +316,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     setCatatanPembayaran(config.catatanPembayaran || '');
 
     setEnableWaNotif(config.enableWaNotif);
+    setWaProvider(config.waProvider === 'wagate' ? 'wagate' : 'rechat');
     setWaEndpointUrl(config.waEndpointUrl || 'https://www.rechat.id/api/v1/messages');
     setWaApiKey(config.waApiKey || '');
+    setWAGateBaseUrl(config.wagateBaseUrl || DEFAULT_WAGATE_BASE_URL);
+    setWAGateApiToken(config.wagateApiToken || '');
+    setWAGateDefaultSessionId(config.wagateDefaultSessionId || '');
     setWaTemplates(
       config.waTemplates && config.waTemplates.length > 0
         ? [...config.waTemplates]
@@ -614,8 +630,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       catatanPembayaran: catatanPembayaran.trim(),
       infoRekening: cleanRekening,
       enableWaNotif,
+      waProvider,
       waEndpointUrl: waEndpointUrl.trim() || 'https://www.rechat.id/api/v1/messages',
       waApiKey: waApiKey.trim(),
+      wagateBaseUrl: wagateBaseUrl.trim().replace(/\/+$/, '') || DEFAULT_WAGATE_BASE_URL,
+      wagateApiToken: wagateApiToken.trim(),
+      wagateDefaultSessionId: wagateDefaultSessionId.trim(),
       waTemplates: cleanWaTemplates.length > 0 ? cleanWaTemplates : DEFAULT_WA_TEMPLATES,
       waFollowupTemplates:
         cleanFollowupTemplates.length > 0
@@ -1298,56 +1318,236 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   </div>
                 </div>
 
-                {/* Pengaturan API Nomor WA (Gampang Ganti Perangkat/Nomor) */}
-                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/65 dark:bg-slate-800/40 p-4 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                        Pengaturan API Nomor WA Pengirim (ReChat / MiPos)
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
-                        Cukup ubah API Key / Token perangkat di bawah ini kapan saja bila Anda
-                        ingin mengganti nomor WA pengirim notifikasi donatur maupun grup admin.
-                      </p>
+                {/* Metode Koneksi WA (Switch ReChat <-> WAGate) */}
+                <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 bg-white/95 dark:bg-slate-900/70 p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Smartphone className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          Metode Koneksi Gateway WhatsApp
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
+                          Pilih jalur pengiriman pesan WA aktif. Kredensial ReChat maupun WAGate
+                          tetap tersimpan aman sehingga Anda dapat berpindah kapan saja tanpa
+                          kehilangan data.
+                        </p>
+                      </div>
                     </div>
+                    <span
+                      className={`inline-flex items-center rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                        waProvider === 'wagate'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                          : 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
+                      }`}
+                    >
+                      Aktif: {waProvider === 'wagate' ? 'WAGate API' : 'ReChat / MiPos'}
+                    </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="min-w-0">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        API Key / Token Perangkat Nomor WA
-                      </label>
-                      <div className="relative">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setWaProvider('wagate')}
+                      className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                        waProvider === 'wagate'
+                          ? 'border-emerald-500 bg-emerald-50/75 dark:bg-emerald-950/45 ring-1 ring-emerald-500/40'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                          waProvider === 'wagate'
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        {waProvider === 'wagate' && <Check className="h-2.5 w-2.5" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          WAGate (wa.wadahdigital.web.id)
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
+                          Mendukung multi-perangkat, scan QR &amp; kode 8 digit, tarik grup otomatis,
+                          broadcast pilih perangkat, dan Obrolan WA Live Chat.
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setWaProvider('rechat')}
+                      className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                        waProvider === 'rechat'
+                          ? 'border-sky-500 bg-sky-50/75 dark:bg-sky-950/45 ring-1 ring-sky-500/40'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                          waProvider === 'rechat'
+                            ? 'border-sky-600 bg-sky-600 text-white'
+                            : 'border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        {waProvider === 'rechat' && <Check className="h-2.5 w-2.5" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          ReChat / MiPos (Legacy)
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
+                          Jalur gateway WA sebelumnya dengan API Key perangkat ReChat. Tetap
+                          tersedia penuh sebagai cadangan atau mode utama.
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Pengaturan WAGate */}
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-3 ${
+                      waProvider === 'wagate'
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/25'
+                        : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/30 opacity-85'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <KeyRound className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          Konfigurasi WAGate API
+                        </p>
+                      </div>
+                      {waProvider === 'wagate' && (
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          Sedang Digunakan
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          Token Aplikasi / Perangkat WAGate (kwa_... / kwd_...)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showWAGateToken ? 'text' : 'password'}
+                            value={wagateApiToken}
+                            onChange={(e) => setWAGateApiToken(e.target.value)}
+                            placeholder="kwa_xxxxxxxxxxxxxxxx (disarankan Token Aplikasi Bebas)"
+                            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3 pr-10 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowWAGateToken((v) => !v)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            aria-label="Tampilkan atau sembunyikan Token WAGate"
+                          >
+                            {showWAGateToken ? (
+                              <EyeOff className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                          Ambil dari menu <strong>Token Aplikasi</strong> di dashboard WAGate
+                          (pilih cakupan <em>Bebas / Semua Perangkat</em> agar bisa tambah perangkat
+                          &amp; kelola multi-nomor).
+                        </p>
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          URL Server API WAGate
+                        </label>
                         <input
-                          type={showWaKey ? 'text' : 'password'}
-                          value={waApiKey}
-                          onChange={(e) => setWaApiKey(e.target.value)}
-                          placeholder="wag_..."
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3 pr-10 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                          type="url"
+                          value={wagateBaseUrl}
+                          onChange={(e) => setWAGateBaseUrl(e.target.value)}
+                          placeholder={DEFAULT_WAGATE_BASE_URL}
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                         />
-                        <button
-                          type="button"
-                          onClick={() => setShowWaKey((v) => !v)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                          aria-label="Tampilkan atau sembunyikan API Key"
-                        >
-                          {showWaKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                          Default resmi: <span className="font-mono">{DEFAULT_WAGATE_BASE_URL}</span>
+                        </p>
                       </div>
                     </div>
 
                     <div className="min-w-0">
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        URL Endpoint API Webhook
+                        ID Perangkat Default untuk Notifikasi Otomatis (Opsional)
                       </label>
                       <input
-                        type="url"
-                        value={waEndpointUrl}
-                        onChange={(e) => setWaEndpointUrl(e.target.value)}
-                        placeholder="https://www.rechat.id/api/v1/messages"
+                        type="text"
+                        value={wagateDefaultSessionId}
+                        onChange={(e) => setWAGateDefaultSessionId(e.target.value)}
+                        placeholder="dev_xxxxxxxx (kosongkan untuk otomatis pakai perangkat terhubung pertama)"
                         className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                       />
+                    </div>
+                  </div>
+
+                  {/* Pengaturan API Nomor WA (ReChat / MiPos) — tetap utuh */}
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-3 ${
+                      waProvider === 'rechat'
+                        ? 'border-sky-300 dark:border-sky-800 bg-sky-50/40 dark:bg-sky-950/25'
+                        : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/30 opacity-85'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <KeyRound className="h-4 w-4 text-sky-700 dark:text-sky-400 shrink-0" />
+                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                          Konfigurasi API Nomor WA (ReChat / MiPos)
+                        </p>
+                      </div>
+                      {waProvider === 'rechat' && (
+                        <span className="text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                          Sedang Digunakan
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          API Key / Token Perangkat ReChat
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showWaKey ? 'text' : 'password'}
+                            value={waApiKey}
+                            onChange={(e) => setWaApiKey(e.target.value)}
+                            placeholder="wag_..."
+                            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3 pr-10 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowWaKey((v) => !v)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            aria-label="Tampilkan atau sembunyikan API Key"
+                          >
+                            {showWaKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          URL Endpoint API ReChat
+                        </label>
+                        <input
+                          type="url"
+                          value={waEndpointUrl}
+                          onChange={(e) => setWaEndpointUrl(e.target.value)}
+                          placeholder="https://www.rechat.id/api/v1/messages"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>

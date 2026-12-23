@@ -13,6 +13,7 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  MessagesSquare,
   Monitor,
   Moon,
   PanelLeftClose,
@@ -23,6 +24,7 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Sun,
   Type,
   UserCog,
@@ -33,6 +35,7 @@ import {
 import {
   APP_BRAND_NAME,
   APP_PROGRAM_FOCUS,
+  DEFAULT_ADMIN_MENUS,
   DEFAULT_BROWSER_TITLE_FORMAT,
   DEFAULT_CONFIG,
   DEFAULT_SCREEN_WIDTH_PCT,
@@ -46,6 +49,7 @@ import {
   Donatur,
   DonorLookupResult,
   JapriStatEntry,
+  LembagaConfig,
   MinatGrupWa,
   NotifDeliveryResult,
   PublicPageKey,
@@ -70,6 +74,8 @@ import {
   UpdateDonaturMandiriPayload,
   UploadFlyerPayload,
   UploadFlyerResult,
+  WAGateDevice,
+  WAGateDevicesMeta,
 } from './types';
 import {
   bulkUpdateStatusGrupDonatur,
@@ -78,6 +84,7 @@ import {
   deleteAdminAkses,
   fetchAdminData,
   fetchPublicConfig,
+  fetchWAGateDevices,
   getCachedPublicConfig,
   getSavedGasUrl,
   loginAdminByWa,
@@ -92,6 +99,7 @@ import {
   saveInviteTemplates,
   savePengaturan,
   saveReportSettings,
+  saveWaGatewaySettings,
   scheduleWaBroadcast,
   sendAdminGroupReport,
   sendBroadcastSingle,
@@ -121,6 +129,8 @@ import { TabDonatur } from './components/TabDonatur';
 import { TabGrupWa } from './components/TabGrupWa';
 import { TabKonfirmasi } from './components/TabKonfirmasi';
 import { TabMutasi } from './components/TabMutasi';
+import { TabObrolanWa } from './components/TabObrolanWa';
+import { TabPerangkatWa } from './components/TabPerangkatWa';
 import { TabRiwayatNotifikasi } from './components/TabRiwayatNotifikasi';
 import { TabTeksNotifikasi } from './components/TabTeksNotifikasi';
 import { TabVerifikasi } from './components/TabVerifikasi';
@@ -208,6 +218,8 @@ const ADMIN_NAV_TABS: {
   { key: 'mutasi', label: 'Mutasi', icon: ReceiptText },
   { key: 'grup_wa', label: 'Grup WA', icon: MessageSquare },
   { key: 'broadcast', label: 'Broadcast', icon: Megaphone },
+  { key: 'obrolan_wa', label: 'Obrolan WA', icon: MessagesSquare },
+  { key: 'perangkat_wa', label: 'Perangkat WA', icon: Smartphone },
   { key: 'riwayat_notifikasi', label: 'Riwayat Notifikasi', icon: BellRing },
   { key: 'teks_notifikasi', label: 'Teks & Notifikasi', icon: Type },
   { key: 'akses_admin', label: 'Akses Admin', icon: UserCog, superAdminOnly: true },
@@ -251,14 +263,41 @@ export default function App() {
   const [logoImgFailed, setLogoImgFailed] = useState(false);
   const [logoFallbackTried, setLogoFallbackTried] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [waDevices, setWaDevices] = useState<WAGateDevice[]>([]);
+  const [waDevicesMeta, setWaDevicesMeta] = useState<WAGateDevicesMeta | null>(null);
+  const [isLoadingWaDevices, setIsLoadingWaDevices] = useState<boolean>(false);
 
   const isSuperAdmin = adminSession?.admin.role === 'Super Admin';
   const adminToken = adminSession?.token || '';
 
-  const visibleAdminTabs = useMemo(
-    () => ADMIN_NAV_TABS.filter((tab) => !tab.superAdminOnly || isSuperAdmin),
-    [isSuperAdmin]
-  );
+  const effectiveAllowedMenus = useMemo<AdminTabKey[]>(() => {
+    if (isSuperAdmin) {
+      return ADMIN_NAV_TABS.map((t) => t.key);
+    }
+    const perUserMenus = adminSession?.admin.allowedMenus;
+    if (perUserMenus && perUserMenus.length > 0) {
+      return perUserMenus.filter((m) => m !== 'akses_admin');
+    }
+    const configDefaults = data.config.adminDefaultMenus;
+    if (configDefaults && configDefaults.length > 0) {
+      return configDefaults.filter((m) => m !== 'akses_admin');
+    }
+    return DEFAULT_ADMIN_MENUS;
+  }, [isSuperAdmin, adminSession?.admin.allowedMenus, data.config.adminDefaultMenus]);
+
+  const visibleAdminTabs = useMemo(() => {
+    if (isSuperAdmin) return ADMIN_NAV_TABS;
+    const allowedSet = new Set(effectiveAllowedMenus);
+    return ADMIN_NAV_TABS.filter((tab) => !tab.superAdminOnly && allowedSet.has(tab.key));
+  }, [isSuperAdmin, effectiveAllowedMenus]);
+
+  const allowedWaDevices = useMemo(() => {
+    if (isSuperAdmin) return waDevices;
+    const allowed = adminSession?.admin.allowedWaSessions;
+    if (!allowed || allowed.length === 0) return waDevices;
+    const allowedSet = new Set(allowed);
+    return waDevices.filter((d) => allowedSet.has(d.sessionId));
+  }, [isSuperAdmin, waDevices, adminSession?.admin.allowedWaSessions]);
 
   // Sinkronkan route saat hash atau history berubah
   useEffect(() => {
@@ -273,15 +312,16 @@ export default function App() {
     };
   }, []);
 
-  // Jika bukan Super Admin dan sedang di tab khusus Super Admin, alihkan ke dashboard
+  // Jika menu aktif tidak diizinkan untuk akun saat ini, alihkan ke menu pertama yang diizinkan
   useEffect(() => {
-    if (!isSuperAdmin && activeTab === 'akses_admin') {
-      setActiveTab('dashboard');
+    if (!adminSession) return;
+    if (visibleAdminTabs.length > 0 && !visibleAdminTabs.some((t) => t.key === activeTab)) {
+      setActiveTab(visibleAdminTabs[0].key);
     }
     if (!isSuperAdmin && isModalOpen) {
       setIsModalOpen(false);
     }
-  }, [isSuperAdmin, activeTab, isModalOpen]);
+  }, [adminSession, isSuperAdmin, activeTab, isModalOpen, visibleAdminTabs]);
 
   // Tutup drawer sidebar mobile saat menekan tombol Escape
   useEffect(() => {
@@ -337,6 +377,8 @@ export default function App() {
       mutasi: 'Mutasi',
       grup_wa: 'Grup WA',
       broadcast: 'Broadcast',
+      obrolan_wa: 'Obrolan WA',
+      perangkat_wa: 'Perangkat WA',
       riwayat_notifikasi: 'Riwayat Notifikasi',
       teks_notifikasi: 'Teks & Notifikasi',
       akses_admin: 'Akses Admin',
@@ -441,6 +483,8 @@ export default function App() {
       setIsModalOpen(false);
       setPreselectedDonatur(null);
       setPreselectedMonth(null);
+      setWaDevices([]);
+      setWaDevicesMeta(null);
       setData((prev) => ({
         ...prev,
         donatur: [],
@@ -454,6 +498,46 @@ export default function App() {
     },
     [notify]
   );
+
+  const refreshWaDevices = useCallback(async () => {
+    if (!adminToken || !gasUrl.trim()) {
+      setWaDevices([]);
+      setWaDevicesMeta(null);
+      return;
+    }
+    setIsLoadingWaDevices(true);
+    const res = await fetchWAGateDevices(gasUrl, adminToken);
+    setIsLoadingWaDevices(false);
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return;
+    }
+    if (res.status === 'success' && res.data) {
+      setWaDevices(res.data.devices || []);
+      setWaDevicesMeta(res.data.meta || null);
+    }
+  }, [adminToken, gasUrl, clearAdminSession]);
+
+  useEffect(() => {
+    if (
+      adminToken &&
+      gasUrl.trim() &&
+      data.config.waProvider === 'wagate' &&
+      (data.config.wagateConfigured || Boolean(data.config.wagateApiToken))
+    ) {
+      void refreshWaDevices();
+    } else if (data.config.waProvider !== 'wagate') {
+      setWaDevices([]);
+      setWaDevicesMeta(null);
+    }
+  }, [
+    adminToken,
+    gasUrl,
+    data.config.waProvider,
+    data.config.wagateConfigured,
+    data.config.wagateApiToken,
+    refreshWaDevices,
+  ]);
 
   // Muat konfigurasi publik aman (tanpa data donatur/mutasi) saat startup
   const loadPublicBootstrap = useCallback(async (targetUrl: string) => {
@@ -783,6 +867,37 @@ export default function App() {
     return false;
   };
 
+  const handleSaveAdminDefaultMenus = async (menus: AdminTabKey[]): Promise<boolean> => {
+    const res = await saveWaGatewaySettings(
+      gasUrl,
+      {
+        adminDefaultMenus: menus,
+      },
+      adminToken
+    );
+    if (res.code === 'AUTH_REQUIRED') {
+      clearAdminSession(res.message);
+      return false;
+    }
+    if (res.status === 'success' && res.data?.config) {
+      setData((prev) => ({
+        ...prev,
+        config: res.data!.config,
+      }));
+      notify('success', 'Menu default role Admin diperbarui', res.message);
+      return true;
+    }
+    notify('error', 'Gagal menyimpan menu default Admin', res.message);
+    return false;
+  };
+
+  const handleConfigUpdatedFromWaTab = useCallback((nextConfig: LembagaConfig) => {
+    setData((prev) => ({
+      ...prev,
+      config: nextConfig,
+    }));
+  }, []);
+
   const handleTestNotification = async (
     payload: TestNotificationPayload
   ): Promise<{ ok: boolean; message: string; notifStatus?: NotifDeliveryResult }> => {
@@ -904,6 +1019,7 @@ export default function App() {
   const handleSyncGroupMembers = async (options?: {
     memberPhones?: string[];
     markOthersNotJoined?: boolean;
+    sessionId?: string;
   }): Promise<{ ok: boolean; message: string; result?: SyncGroupMembersResult }> => {
     const res = await syncGroupMembers(gasUrl, adminToken, options);
     if (res.code === 'AUTH_REQUIRED') {
@@ -1418,7 +1534,7 @@ export default function App() {
   const renderBrandBlock = (collapsed: boolean) => (
     <button
       type="button"
-      onClick={() => handleSelectAdminMenu('dashboard')}
+      onClick={() => handleSelectAdminMenu(visibleAdminTabs[0]?.key || 'dashboard')}
       className={`flex items-center ${
         collapsed ? 'justify-center' : 'gap-2.5'
       } text-left min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-xl`}
@@ -1970,6 +2086,8 @@ export default function App() {
               isLoading={isLoadingAdmin}
               connectionStatus={connectionStatus}
               gasUrl={gasUrl}
+              adminToken={adminToken}
+              waDevices={allowedWaDevices}
               onUpdateStatusGrup={handleUpdateStatusGrup}
               onBulkUpdateStatusGrup={handleBulkUpdateStatusGrup}
               onSyncGroupMembers={handleSyncGroupMembers}
@@ -1986,6 +2104,7 @@ export default function App() {
               transaksiList={data.transaksi}
               antreanPesan={data.antreanPesan || []}
               japriStats={data.japriStats}
+              waDevices={allowedWaDevices}
               connectionStatus={connectionStatus}
               onSendBroadcastSingle={handleSendBroadcastSingle}
               onUploadFlyer={handleUploadBroadcastFlyer}
@@ -1993,6 +2112,34 @@ export default function App() {
               onScheduleBroadcast={handleScheduleBroadcast}
               onProcessQueue={handleProcessQueue}
               onCancelScheduled={handleCancelScheduled}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'obrolan_wa' && (
+            <TabObrolanWa
+              gasUrl={gasUrl}
+              adminToken={adminToken}
+              config={data.config}
+              donaturList={data.donatur}
+              devices={allowedWaDevices}
+              onRefreshDevices={refreshWaDevices}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'perangkat_wa' && (
+            <TabPerangkatWa
+              gasUrl={gasUrl}
+              adminToken={adminToken}
+              adminRole={adminSession.admin.role}
+              allowedWaSessions={adminSession.admin.allowedWaSessions}
+              config={data.config}
+              devices={allowedWaDevices}
+              devicesMeta={waDevicesMeta}
+              isLoadingDevices={isLoadingWaDevices}
+              onRefreshDevices={refreshWaDevices}
+              onConfigUpdated={handleConfigUpdatedFromWaTab}
               onNotify={notify}
             />
           )}
@@ -2025,10 +2172,13 @@ export default function App() {
 
           {activeTab === 'akses_admin' && isSuperAdmin && (
             <TabAdminAkses
+              config={data.config}
+              waDevices={waDevices}
               adminAksesList={data.adminAkses || []}
               currentAdminWa={adminSession.admin.noWa}
               onSaveAdminAkses={handleSaveAdminAkses}
               onDeleteAdminAkses={handleDeleteAdminAkses}
+              onSaveAdminDefaultMenus={handleSaveAdminDefaultMenus}
               onNotify={notify}
             />
           )}

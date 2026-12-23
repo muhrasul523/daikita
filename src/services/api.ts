@@ -4,6 +4,7 @@ import {
   DEFAULT_ADMIN_AKSES,
   DEFAULT_ADMIN_LOGIN_SUBTITLE,
   DEFAULT_ADMIN_LOGIN_TITLE,
+  DEFAULT_ADMIN_MENUS,
   DEFAULT_AUTO_REPORT_CONFIG,
   DEFAULT_BROWSER_TITLE_FORMAT,
   DEFAULT_CONFIG,
@@ -18,6 +19,7 @@ import {
   DEFAULT_PUBLIC_DAFTAR_SUBTITLE,
   DEFAULT_PUBLIC_DAFTAR_TITLE,
   DEFAULT_REPORT_TEMPLATES,
+  DEFAULT_WAGATE_BASE_URL,
   DEFAULT_WA_ADMIN_PAYMENT_TEMPLATE,
   DEFAULT_WA_ADMIN_REGISTER_TEMPLATE,
   DEFAULT_WA_FOLLOWUP_TEMPLATES,
@@ -32,6 +34,7 @@ import {
   AdminAkses,
   AdminRole,
   AdminSession,
+  AdminTabKey,
   ApiResult,
   AppDataState,
   AutoReportHealth,
@@ -69,6 +72,12 @@ import {
   UpdateDonaturMandiriPayload,
   UploadFlyerPayload,
   UploadFlyerResult,
+  WAGateDevice,
+  WAGateDevicesMeta,
+  WAGateGroup,
+  WAGateWebhookListResult,
+  WaChatMessage,
+  WaProviderType,
 } from '../types';
 import {
   extractIsoDateFromDateStr,
@@ -385,6 +394,7 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
           : 'Menunggu') as QueueStatus,
         keteranganHasil: String(a.keteranganHasil || ''),
         waktuTerkirim: String(a.waktuTerkirim || ''),
+        sessionId: String(a.sessionId || '').trim() || undefined,
       }))
     : [];
 
@@ -476,8 +486,20 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
           typeof rawCfg.enableWaNotif === 'boolean'
             ? rawCfg.enableWaNotif
             : DEFAULT_CONFIG.enableWaNotif,
+        waProvider: (rawCfg.waProvider === 'wagate' ? 'wagate' : 'rechat') as WaProviderType,
         waEndpointUrl: rawCfg.waEndpointUrl || DEFAULT_CONFIG.waEndpointUrl,
         waApiKey: rawCfg.waApiKey || '',
+        wagateBaseUrl: String(rawCfg.wagateBaseUrl || '').trim() || DEFAULT_WAGATE_BASE_URL,
+        wagateApiToken: String(rawCfg.wagateApiToken || '').trim(),
+        wagateDefaultSessionId: String(rawCfg.wagateDefaultSessionId || '').trim(),
+        wagateConfigured:
+          typeof rawCfg.wagateConfigured === 'boolean'
+            ? rawCfg.wagateConfigured
+            : Boolean(String(rawCfg.wagateApiToken || '').trim()),
+        adminDefaultMenus:
+          Array.isArray(rawCfg.adminDefaultMenus) && rawCfg.adminDefaultMenus.length > 0
+            ? (rawCfg.adminDefaultMenus.filter(Boolean) as AdminTabKey[])
+            : DEFAULT_ADMIN_MENUS,
         waTemplates:
           Array.isArray(rawCfg.waTemplates) && rawCfg.waTemplates.length > 0
             ? rawCfg.waTemplates
@@ -555,6 +577,12 @@ function normalizeLoadedState(raw?: Partial<AppDataState>): AppDataState {
             : 'Admin') as AdminRole,
           status: normalizeStatusAktif(a.status),
           catatan: String(a.catatan || '').trim(),
+          allowedMenus: Array.isArray(a.allowedMenus)
+            ? (a.allowedMenus.map((m) => String(m || '').trim()).filter(Boolean) as AdminTabKey[])
+            : undefined,
+          allowedWaSessions: Array.isArray(a.allowedWaSessions)
+            ? a.allowedWaSessions.map((s) => String(s || '').trim()).filter(Boolean)
+            : undefined,
         }))
         .filter((a) => a.noWa !== '')
     : [];
@@ -920,6 +948,10 @@ export async function loginAdminByWa(
         nama: matched.nama,
         role: matched.role,
         loginAt: formatNowLocal(),
+        allowedMenus: Array.isArray(matched.allowedMenus) ? matched.allowedMenus : undefined,
+        allowedWaSessions: Array.isArray(matched.allowedWaSessions)
+          ? matched.allowedWaSessions
+          : undefined,
       },
     },
   };
@@ -1539,6 +1571,7 @@ export async function syncGroupMembers(
   options?: {
     memberPhones?: string[];
     markOthersNotJoined?: boolean;
+    sessionId?: string;
   }
 ): Promise<ApiResult<SyncGroupMembersResult>> {
   const url = gasUrl.trim();
@@ -1559,6 +1592,7 @@ export async function syncGroupMembers(
         adminToken: adminToken || '',
         memberPhones: cleanPhones,
         markOthersNotJoined: Boolean(options?.markOthersNotJoined),
+        sessionId: options?.sessionId || '',
       });
       invalidateLookupCache();
       return res;
@@ -1898,6 +1932,7 @@ export async function scheduleWaBroadcast(
     noWa: item.noWa,
     isiPesan: item.isiPesan,
     mediaUrl: item.mediaUrl || '',
+    sessionId: item.sessionId || '',
     status: 'Menunggu',
     keteranganHasil: 'Tersimpan lokal (aktifkan sinkronisasi agar terkirim otomatis).',
     waktuTerkirim: '',
@@ -2188,8 +2223,29 @@ export async function savePengaturan(
     infoRekening:
       payload.infoRekening.length > 0 ? payload.infoRekening : DEFAULT_CONFIG.infoRekening,
     enableWaNotif: payload.enableWaNotif,
+    waProvider: payload.waProvider === 'wagate' ? 'wagate' : state.config.waProvider || 'rechat',
     waEndpointUrl: payload.waEndpointUrl.trim() || DEFAULT_CONFIG.waEndpointUrl,
     waApiKey: payload.waApiKey.trim(),
+    wagateBaseUrl:
+      (payload.wagateBaseUrl || state.config.wagateBaseUrl || DEFAULT_WAGATE_BASE_URL).trim() ||
+      DEFAULT_WAGATE_BASE_URL,
+    wagateApiToken:
+      payload.wagateApiToken !== undefined
+        ? payload.wagateApiToken.trim()
+        : state.config.wagateApiToken || '',
+    wagateDefaultSessionId:
+      payload.wagateDefaultSessionId !== undefined
+        ? payload.wagateDefaultSessionId.trim()
+        : state.config.wagateDefaultSessionId || '',
+    wagateConfigured: Boolean(
+      (payload.wagateApiToken !== undefined
+        ? payload.wagateApiToken.trim()
+        : state.config.wagateApiToken || '')
+    ),
+    adminDefaultMenus:
+      Array.isArray(payload.adminDefaultMenus) && payload.adminDefaultMenus.length > 0
+        ? payload.adminDefaultMenus
+        : state.config.adminDefaultMenus || DEFAULT_ADMIN_MENUS,
     waTemplates: cleanWaTemplates.length > 0 ? cleanWaTemplates : DEFAULT_WA_TEMPLATES,
     waFollowupTemplates:
       cleanFollowupTemplates.length > 0
@@ -2236,7 +2292,10 @@ export async function savePengaturan(
   };
   state.config = updatedConfig;
   saveLocalState(state);
-  saveCachedPublicConfig({ config: { ...updatedConfig, waApiKey: '' }, panitia: state.panitia });
+  saveCachedPublicConfig({
+    config: { ...updatedConfig, waApiKey: '', wagateApiToken: '' },
+    panitia: state.panitia,
+  });
 
   return {
     status: 'success',
@@ -2687,6 +2746,10 @@ export async function saveAdminAkses(
     role: payload.role === 'Super Admin' ? 'Super Admin' : 'Admin',
     status: normalizeStatusAktif(payload.status),
     catatan: (payload.catatan || '').trim(),
+    allowedMenus: Array.isArray(payload.allowedMenus) ? payload.allowedMenus : undefined,
+    allowedWaSessions: Array.isArray(payload.allowedWaSessions)
+      ? payload.allowedWaSessions
+      : undefined,
   };
 
   if (idx >= 0) {
@@ -2756,4 +2819,410 @@ export async function deleteAdminAkses(
     message: `Akses admin ${normalizedTarget} berhasil dihapus (Mode Lokal).`,
     data: { adminAkses: state.adminAkses },
   };
+}
+
+// ==================== WAGATE: KONEKSI, PERANGKAT, WEBHOOK & LIVE CHAT ====================
+
+export async function saveWaGatewaySettings(
+  gasUrl: string,
+  payload: {
+    waProvider?: WaProviderType;
+    wagateBaseUrl?: string;
+    wagateApiToken?: string;
+    wagateDefaultSessionId?: string;
+    adminDefaultMenus?: AdminTabKey[];
+  },
+  adminToken?: string
+): Promise<ApiResult<{ config: LembagaConfig }>> {
+  const url = gasUrl.trim();
+  if (url) {
+    try {
+      const res = await callGasPost<{ config: LembagaConfig }>(url, {
+        action: 'saveWaGatewaySettings',
+        adminToken: adminToken || '',
+        ...payload,
+      });
+      if (res.status === 'success' && res.data?.config) {
+        const norm = normalizeLoadedState({ config: res.data.config });
+        saveCachedPublicConfig({
+          config: { ...norm.config, waApiKey: '', wagateApiToken: '' },
+          panitia: [],
+        });
+        return { ...res, data: { config: norm.config } };
+      }
+      return res;
+    } catch (err) {
+      return {
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan gateway WA.',
+      };
+    }
+  }
+
+  const state = getLocalState();
+  const nextProvider: WaProviderType =
+    payload.waProvider !== undefined
+      ? payload.waProvider === 'wagate'
+        ? 'wagate'
+        : 'rechat'
+      : state.config.waProvider === 'wagate'
+      ? 'wagate'
+      : 'rechat';
+  const nextCfg: LembagaConfig = {
+    ...state.config,
+    waProvider: nextProvider,
+    wagateBaseUrl:
+      payload.wagateBaseUrl !== undefined
+        ? payload.wagateBaseUrl.trim() || DEFAULT_WAGATE_BASE_URL
+        : state.config.wagateBaseUrl || DEFAULT_WAGATE_BASE_URL,
+    wagateApiToken:
+      payload.wagateApiToken !== undefined
+        ? payload.wagateApiToken.trim()
+        : state.config.wagateApiToken || '',
+    wagateDefaultSessionId:
+      payload.wagateDefaultSessionId !== undefined
+        ? payload.wagateDefaultSessionId.trim()
+        : state.config.wagateDefaultSessionId || '',
+    wagateConfigured: Boolean(
+      payload.wagateApiToken !== undefined
+        ? payload.wagateApiToken.trim()
+        : state.config.wagateApiToken || ''
+    ),
+    adminDefaultMenus:
+      Array.isArray(payload.adminDefaultMenus) && payload.adminDefaultMenus.length > 0
+        ? payload.adminDefaultMenus
+        : state.config.adminDefaultMenus || DEFAULT_ADMIN_MENUS,
+  };
+  state.config = nextCfg;
+  saveLocalState(state);
+  return {
+    status: 'success',
+    message: `Metode koneksi WA diubah ke ${nextCfg.waProvider === 'wagate' ? 'WAGate' : 'ReChat'} (Mode Lokal).`,
+    data: { config: nextCfg },
+  };
+}
+
+export async function fetchWAGateDevices(
+  gasUrl: string,
+  adminToken?: string
+): Promise<ApiResult<{ devices: WAGateDevice[]; meta?: WAGateDevicesMeta }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'error',
+      message: 'Hubungkan URL Google Apps Script terlebih dahulu untuk mengakses perangkat WAGate.',
+    };
+  }
+  try {
+    return await callGasPost<{ devices: WAGateDevice[]; meta?: WAGateDevicesMeta }>(url, {
+      action: 'wagateListDevices',
+      adminToken: adminToken || '',
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat daftar perangkat WAGate.',
+    };
+  }
+}
+
+export async function startWAGateSession(
+  gasUrl: string,
+  payload: {
+    deviceName: string;
+    sessionId?: string;
+    phoneNumber?: string;
+    webhookUrl?: string;
+    forceFresh?: boolean;
+  },
+  adminToken?: string
+): Promise<ApiResult<WAGateDevice>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'error',
+      message: 'Hubungkan URL Google Apps Script terlebih dahulu untuk menautkan perangkat WAGate.',
+    };
+  }
+  try {
+    return await callGasPost<WAGateDevice>(url, {
+      action: 'wagateStartSession',
+      adminToken: adminToken || '',
+      ...payload,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memulai sesi perangkat WAGate.',
+    };
+  }
+}
+
+export async function getWAGateSessionStatus(
+  gasUrl: string,
+  sessionId: string,
+  adminToken?: string
+): Promise<ApiResult<WAGateDevice>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<WAGateDevice>(url, {
+      action: 'wagateSessionStatus',
+      adminToken: adminToken || '',
+      sessionId,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memeriksa status perangkat WAGate.',
+    };
+  }
+}
+
+export async function logoutWAGateSession(
+  gasUrl: string,
+  sessionId: string,
+  adminToken?: string
+): Promise<ApiResult<{ sessionId: string }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ sessionId: string }>(url, {
+      action: 'wagateLogoutSession',
+      adminToken: adminToken || '',
+      sessionId,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memutuskan sesi perangkat WAGate.',
+    };
+  }
+}
+
+export async function deleteWAGateSession(
+  gasUrl: string,
+  sessionId: string,
+  adminToken?: string
+): Promise<ApiResult<{ sessionId: string }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ sessionId: string }>(url, {
+      action: 'wagateDeleteSession',
+      adminToken: adminToken || '',
+      sessionId,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal menghapus perangkat WAGate.',
+    };
+  }
+}
+
+export async function fetchWAGateGroups(
+  gasUrl: string,
+  sessionId: string,
+  adminToken?: string
+): Promise<ApiResult<{ groups: WAGateGroup[]; sessionId: string }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ groups: WAGateGroup[]; sessionId: string }>(url, {
+      action: 'wagateListGroups',
+      adminToken: adminToken || '',
+      sessionId,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat daftar grup WA dari WAGate.',
+    };
+  }
+}
+
+export async function fetchWAGateWebhooks(
+  gasUrl: string,
+  sessionId?: string,
+  adminToken?: string
+): Promise<ApiResult<WAGateWebhookListResult>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<WAGateWebhookListResult>(url, {
+      action: 'wagateListWebhooks',
+      adminToken: adminToken || '',
+      sessionId: sessionId || '',
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat daftar webhook WAGate.',
+    };
+  }
+}
+
+export async function registerWAGateWebhook(
+  gasUrl: string,
+  payload: {
+    appName: string;
+    webhookUrl: string;
+    sessionId?: string;
+    target?: 'app' | 'device';
+    isActive?: boolean;
+  },
+  adminToken?: string
+): Promise<ApiResult<unknown>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<unknown>(url, {
+      action: 'wagateRegisterWebhook',
+      adminToken: adminToken || '',
+      ...payload,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal mendaftarkan webhook WAGate.',
+    };
+  }
+}
+
+export async function testWAGateWebhook(
+  gasUrl: string,
+  payload: { webhookUrl: string; sessionId?: string },
+  adminToken?: string
+): Promise<
+  ApiResult<{
+    ok?: boolean;
+    statusCode?: number;
+    durationMs?: number;
+    responsePreview?: string;
+  }>
+> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{
+      ok?: boolean;
+      statusCode?: number;
+      durationMs?: number;
+      responsePreview?: string;
+    }>(url, {
+      action: 'wagateTestWebhook',
+      adminToken: adminToken || '',
+      ...payload,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal menguji webhook WAGate.',
+    };
+  }
+}
+
+export async function deleteWAGateWebhook(
+  gasUrl: string,
+  webhookId: number | string,
+  adminToken?: string
+): Promise<ApiResult<unknown>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Backend Google Apps Script belum terhubung.' };
+  }
+  try {
+    return await callGasPost<unknown>(url, {
+      action: 'wagateDeleteWebhook',
+      adminToken: adminToken || '',
+      webhookId: Number(webhookId) || webhookId,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal menghapus webhook WAGate.',
+    };
+  }
+}
+
+export async function fetchWaChats(
+  gasUrl: string,
+  options: { sessionId?: string; limit?: number },
+  adminToken?: string
+): Promise<ApiResult<{ messages: WaChatMessage[]; total?: number }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'success',
+      message: 'Mode Lokal',
+      data: { messages: [], total: 0 },
+    };
+  }
+  try {
+    return await callGasPost<{ messages: WaChatMessage[]; total?: number }>(url, {
+      action: 'wagateGetChats',
+      adminToken: adminToken || '',
+      sessionId: options.sessionId || '',
+      limit: options.limit || 400,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat riwayat obrolan WA.',
+    };
+  }
+}
+
+export async function sendWaChatMessage(
+  gasUrl: string,
+  payload: {
+    sessionId?: string;
+    deviceName?: string;
+    to: string;
+    contactName?: string;
+    message?: string;
+    messageText?: string;
+    mediaUrl?: string;
+    isGroup?: boolean;
+    tagAll?: boolean;
+  },
+  adminToken?: string
+): Promise<ApiResult<{ message?: WaChatMessage; detail?: string }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'error',
+      message: 'Kirim pesan langsung memerlukan koneksi Google Apps Script aktif.',
+    };
+  }
+  try {
+    const resolvedMessage = payload.message ?? payload.messageText ?? '';
+    return await callGasPost<{ message?: WaChatMessage; detail?: string }>(url, {
+      action: 'wagateSendChat',
+      adminToken: adminToken || '',
+      ...payload,
+      message: resolvedMessage,
+      messageText: resolvedMessage,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal mengirim pesan WhatsApp.',
+    };
+  }
 }

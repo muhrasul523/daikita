@@ -1252,12 +1252,12 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
   // ============================================================================
   if (!isWAGate) {
     return (
-      <div className="bg-white dark:bg-[#0d181f] border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden flex flex-col lg:flex-row min-h-[620px] h-[calc(100vh-155px)]">
+      <div className="bg-white dark:bg-[#0d181f] border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
         {/* Left pane */}
         <div
           className={`${
             activeLegacyThread ? 'hidden lg:flex' : 'flex'
-          } flex-col w-full lg:w-[340px] border-r border-slate-200/80 dark:border-slate-800 shrink-0`}
+          } flex-col flex-1 lg:flex-none w-full lg:w-[340px] border-r border-slate-200/80 dark:border-slate-800 shrink-0 min-h-0`}
         >
           <div className="p-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
             <div>
@@ -1415,14 +1415,14 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
   // RENDER: WAGATE FULL LIVE INBOX (MIRIP APP WAGATE)
   // ============================================================================
   return (
-    <div className="space-y-3">
+    <div className="flex-1 min-h-0 h-full flex flex-col">
       {/* Main Unified 2-Pane WAGate Chat Shell */}
-      <div className="bg-white dark:bg-[#0c171e] border border-slate-200/90 dark:border-[#1d303b] rounded-2xl shadow-sm overflow-hidden flex flex-col lg:flex-row min-h-[650px] h-[calc(100vh-148px)]">
+      <div className="bg-white dark:bg-[#0c171e] border border-slate-200/90 dark:border-[#1d303b] rounded-2xl shadow-sm overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
         {/* ================= LEFT SIDEBAR: DEVICE, SEARCH, FILTERS & CHAT LIST ================= */}
         <div
           className={`${
             selectedJid ? 'hidden lg:flex' : 'flex'
-          } flex-col w-full lg:w-[340px] xl:w-[368px] border-r border-slate-200/90 dark:border-[#1d303b] bg-white dark:bg-[#0f1c24] shrink-0 min-h-0`}
+          } flex-col flex-1 lg:flex-none w-full lg:w-[340px] xl:w-[368px] border-r border-slate-200/90 dark:border-[#1d303b] bg-white dark:bg-[#0f1c24] shrink-0 min-h-0`}
         >
           {/* Top Bar: Perangkat Aktif + Actions */}
           <div className="px-3.5 pt-3.5 pb-2.5 space-y-2.5 border-b border-slate-200/80 dark:border-[#1d303b]">

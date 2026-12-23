@@ -1635,8 +1635,14 @@ export default function App() {
     </button>
   );
 
+  const isObrolanWaTab = activeTab === 'obrolan_wa';
+
   return (
-    <div className="min-h-screen flex text-slate-900 dark:text-slate-100">
+    <div
+      className={`${
+        isObrolanWaTab ? 'h-dvh overflow-hidden' : 'min-h-screen'
+      } flex text-slate-900 dark:text-slate-100`}
+    >
       {/* Desktop Left Sidebar (lg+) */}
       <aside
         className={`hidden lg:flex flex-col sticky top-0 h-screen shrink-0 z-30 border-r border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-950/85 backdrop-blur-md transition-[width] duration-200 ${
@@ -1772,9 +1778,13 @@ export default function App() {
       )}
 
       {/* Right Main Workspace Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div
+        className={`flex-1 min-w-0 flex flex-col ${
+          isObrolanWaTab ? 'h-full overflow-hidden' : ''
+        }`}
+      >
         {/* Slim Sticky Top Bar */}
-        <header className="glass-topbar sticky top-0 z-20">
+        <header className="glass-topbar sticky top-0 z-20 shrink-0">
           <div
             style={containerWidthStyle}
             className="mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3 transition-[width] duration-200"
@@ -1873,11 +1883,19 @@ export default function App() {
 
         <main
           style={containerWidthStyle}
-          className="flex-1 mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5 transition-[width] duration-200 min-w-0"
+          className={
+            isObrolanWaTab
+              ? 'flex-1 min-h-0 flex flex-col mx-auto px-2 sm:px-4 py-2 sm:py-3 overflow-hidden transition-[width] duration-200 min-w-0'
+              : 'flex-1 mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5 transition-[width] duration-200 min-w-0'
+          }
         >
           {/* Utility Bar (Hidden by default, toggled via Tampilan; sync controls strictly Super Admin only) */}
           {showUtilityBar && (
-            <div className="glass-surface rounded-2xl px-4 sm:px-5 py-3.5 space-y-3">
+            <div
+              className={`glass-surface rounded-2xl px-4 sm:px-5 py-3.5 space-y-3 shrink-0 ${
+                isObrolanWaTab ? 'mb-2.5' : ''
+              }`}
+            >
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-start sm:items-center gap-3 min-w-0">
                   {isSuperAdmin &&
@@ -2247,35 +2265,37 @@ export default function App() {
           )}
         </main>
 
-        <footer className="mt-10 border-t border-slate-200/70 dark:border-slate-800 bg-white/45 dark:bg-slate-950/45">
-          <div
-            style={containerWidthStyle}
-            className="mx-auto px-3 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400"
-          >
-            <p className="safe-wrap text-center sm:text-left">
-              <strong className="text-slate-700 dark:text-slate-200">
-                {data.config.namaLembaga}
-              </strong>{' '}
-              · Panel {adminSession.admin.role} ({adminSession.admin.nama})
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-4">
-              <button
-                type="button"
-                onClick={() => navigateToPublic('daftar')}
-                className="font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline whitespace-nowrap cursor-pointer"
-              >
-                Buka Portal Donatur
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 hover:underline whitespace-nowrap cursor-pointer"
-              >
-                Pengaturan Lembaga, Rekening &amp; QRIS
-              </button>
+        {!isObrolanWaTab && (
+          <footer className="mt-10 border-t border-slate-200/70 dark:border-slate-800 bg-white/45 dark:bg-slate-950/45">
+            <div
+              style={containerWidthStyle}
+              className="mx-auto px-3 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400"
+            >
+              <p className="safe-wrap text-center sm:text-left">
+                <strong className="text-slate-700 dark:text-slate-200">
+                  {data.config.namaLembaga}
+                </strong>{' '}
+                · Panel {adminSession.admin.role} ({adminSession.admin.nama})
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => navigateToPublic('daftar')}
+                  className="font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Buka Portal Donatur
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Pengaturan Lembaga, Rekening &amp; QRIS
+                </button>
+              </div>
             </div>
-          </div>
-        </footer>
+          </footer>
+        )}
       </div>
 
       <ConnectionModal

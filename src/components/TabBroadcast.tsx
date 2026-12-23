@@ -3145,7 +3145,7 @@ export const TabBroadcast: React.FC<TabBroadcastProps> = ({
                     id="broadcast-wagate-device"
                     value={selectedWaSessionId}
                     onChange={(e) => setSelectedWaSessionId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 [color-scheme:light] dark:[color-scheme:dark] focus:border-emerald-500 focus:outline-none"
                   >
                     {waDevices.map((dev) => (
                       <option key={dev.sessionId} value={dev.sessionId}>

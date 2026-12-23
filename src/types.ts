@@ -436,8 +436,8 @@ export interface SavePengaturanPayload {
   infoRekening: RekeningInfo[];
   enableWaNotif: boolean;
   waProvider?: WaProviderType;
-  waEndpointUrl: string;
-  waApiKey: string;
+  waEndpointUrl?: string;
+  waApiKey?: string;
   wagateBaseUrl?: string;
   wagateApiToken?: string;
   wagateDefaultSessionId?: string;
@@ -450,16 +450,16 @@ export interface SavePengaturanPayload {
   showWaGroupPublic: boolean;
   waGroupName: string;
   waGroupLink: string;
-  waGroupId: string;
+  waGroupId?: string;
   callCenterWa: string;
   callCenterLabel: string;
   waManualConfirmTemplate: string;
   enableAdminWaGroupNotif: boolean;
   adminWaGroupName: string;
   adminWaGroupLink: string;
-  adminWaGroupId: string;
+  adminWaGroupId?: string;
   enableEmailNotif: boolean;
-  emailSenderAlias: string;
+  emailSenderAlias?: string;
   emailSenderName: string;
   emailTemplateDaftar: EmailTemplateItem;
   emailTemplateReminder: EmailTemplateItem;
@@ -582,6 +582,7 @@ export interface WAGateGroup {
   subject: string;
   size: number;
   desc?: string;
+  avatarUrl?: string;
 }
 
 export interface WAGateWebhookAppEntry {
@@ -613,6 +614,7 @@ export interface WaChatMessage {
   chatJid: string;
   noWa: string;
   contactName: string;
+  avatarUrl?: string;
   isGroup: boolean;
   direction: 'in' | 'out';
   msgType: string;
@@ -621,6 +623,101 @@ export interface WaChatMessage {
   waktu: string;
   sentBy?: string;
   status?: string;
+}
+
+export type WAGateChatFilter = 'all' | 'unread' | 'groups' | 'archived';
+
+export interface WAGateChatCounts {
+  all: number;
+  unread: number;
+  groups: number;
+  archived: number;
+}
+
+export interface WAGateChatItem {
+  jid: string;
+  name: string;
+  phone: string;
+  isGroup: boolean;
+  lastMessage: string;
+  lastMessageTs: number;
+  lastMessageFromMe?: boolean;
+  lastMessageSender?: string;
+  lastMessageStatus?: string;
+  unreadCount: number;
+  isPinned: boolean;
+  isArchived: boolean;
+  isMuted: boolean;
+  avatarUrl?: string;
+}
+
+export interface WAGateChatListResult {
+  sessionId: string;
+  items: WAGateChatItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+  counts?: WAGateChatCounts | null;
+}
+
+export interface WAGateChatMessageItem {
+  id: number;
+  msgId: string;
+  jid: string;
+  fromMe: boolean;
+  senderJid?: string;
+  senderName?: string;
+  msgType: string;
+  body: string;
+  hasMedia: boolean;
+  mediaUrl?: string;
+  mediaMime?: string;
+  mediaFilename?: string;
+  status: string;
+  timestampMs: number;
+  quotedMsgId?: string;
+  quotedBody?: string;
+  quotedSender?: string;
+  reactions?: Record<string, string>;
+  isEdited?: boolean;
+  isDeleted?: boolean;
+}
+
+export interface WAGateChatMessagesResult {
+  sessionId: string;
+  jid: string;
+  items: WAGateChatMessageItem[];
+  hasMore: boolean;
+  oldestId: number;
+}
+
+export interface WAGateChatParticipant {
+  jid: string;
+  phone: string;
+  name: string;
+  isAdmin: boolean;
+  isSuperAdmin?: boolean;
+}
+
+export interface WAGateChatInfo {
+  jid: string;
+  isGroup: boolean;
+  name: string;
+  phone: string;
+  avatarUrl?: string;
+  about?: string;
+  description?: string;
+  creation?: number;
+  participantCount: number;
+  participants: WAGateChatParticipant[];
+}
+
+export interface WAGateChatMediaResult {
+  dataUrl: string;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
 }
 
 export interface ApiResult<T = unknown> {

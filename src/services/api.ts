@@ -72,6 +72,12 @@ import {
   UpdateDonaturMandiriPayload,
   UploadFlyerPayload,
   UploadFlyerResult,
+  WAGateChatFilter,
+  WAGateChatInfo,
+  WAGateChatListResult,
+  WAGateChatMediaResult,
+  WAGateChatMessageItem,
+  WAGateChatMessagesResult,
   WAGateDevice,
   WAGateDevicesMeta,
   WAGateGroup,
@@ -2223,9 +2229,18 @@ export async function savePengaturan(
     infoRekening:
       payload.infoRekening.length > 0 ? payload.infoRekening : DEFAULT_CONFIG.infoRekening,
     enableWaNotif: payload.enableWaNotif,
-    waProvider: payload.waProvider === 'wagate' ? 'wagate' : state.config.waProvider || 'rechat',
-    waEndpointUrl: payload.waEndpointUrl.trim() || DEFAULT_CONFIG.waEndpointUrl,
-    waApiKey: payload.waApiKey.trim(),
+    waProvider:
+      payload.waProvider !== undefined
+        ? payload.waProvider === 'wagate'
+          ? 'wagate'
+          : 'rechat'
+        : state.config.waProvider || 'rechat',
+    waEndpointUrl:
+      payload.waEndpointUrl !== undefined
+        ? payload.waEndpointUrl.trim() || DEFAULT_CONFIG.waEndpointUrl
+        : state.config.waEndpointUrl || DEFAULT_CONFIG.waEndpointUrl,
+    waApiKey:
+      payload.waApiKey !== undefined ? payload.waApiKey.trim() : state.config.waApiKey || '',
     wagateBaseUrl:
       (payload.wagateBaseUrl || state.config.wagateBaseUrl || DEFAULT_WAGATE_BASE_URL).trim() ||
       DEFAULT_WAGATE_BASE_URL,
@@ -2268,7 +2283,8 @@ export async function savePengaturan(
     showWaGroupPublic: payload.showWaGroupPublic,
     waGroupName: sanitizeLegacyBrandText(payload.waGroupName.trim()) || DEFAULT_CONFIG.waGroupName,
     waGroupLink: payload.waGroupLink.trim(),
-    waGroupId: payload.waGroupId.trim(),
+    waGroupId:
+      payload.waGroupId !== undefined ? payload.waGroupId.trim() : state.config.waGroupId || '',
     callCenterWa: payload.callCenterWa.trim(),
     callCenterLabel:
       sanitizeLegacyBrandText(payload.callCenterLabel.trim()) || DEFAULT_CONFIG.callCenterLabel,
@@ -2278,9 +2294,15 @@ export async function savePengaturan(
     adminWaGroupName:
       sanitizeLegacyBrandText(payload.adminWaGroupName.trim()) || DEFAULT_CONFIG.adminWaGroupName,
     adminWaGroupLink: payload.adminWaGroupLink.trim(),
-    adminWaGroupId: payload.adminWaGroupId.trim(),
+    adminWaGroupId:
+      payload.adminWaGroupId !== undefined
+        ? payload.adminWaGroupId.trim()
+        : state.config.adminWaGroupId || '',
     enableEmailNotif: payload.enableEmailNotif,
-    emailSenderAlias: payload.emailSenderAlias.trim() || DEFAULT_CONFIG.emailSenderAlias,
+    emailSenderAlias:
+      payload.emailSenderAlias !== undefined
+        ? payload.emailSenderAlias.trim() || DEFAULT_CONFIG.emailSenderAlias
+        : state.config.emailSenderAlias || DEFAULT_CONFIG.emailSenderAlias,
     emailSenderName:
       sanitizeLegacyBrandText(payload.emailSenderName.trim()) || DEFAULT_CONFIG.emailSenderName,
     emailTemplateDaftar: emailDaftar,
@@ -3222,21 +3244,22 @@ export async function sendWaChatMessage(
     message?: string;
     messageText?: string;
     mediaUrl?: string;
+    quotedMsgId?: string;
     isGroup?: boolean;
     tagAll?: boolean;
   },
   adminToken?: string
-): Promise<ApiResult<{ message?: WaChatMessage; detail?: string }>> {
+): Promise<ApiResult<{ message?: WaChatMessage; waMessage?: WAGateChatMessageItem | null; detail?: string }>> {
   const url = gasUrl.trim();
   if (!url) {
     return {
       status: 'error',
-      message: 'Kirim pesan langsung memerlukan koneksi Google Apps Script aktif.',
+      message: 'Kirim pesan langsung memerlukan koneksi layanan aktif.',
     };
   }
   try {
     const resolvedMessage = payload.message ?? payload.messageText ?? '';
-    return await callGasPost<{ message?: WaChatMessage; detail?: string }>(url, {
+    return await callGasPost<{ message?: WaChatMessage; waMessage?: WAGateChatMessageItem | null; detail?: string }>(url, {
       action: 'wagateSendChat',
       adminToken: adminToken || '',
       ...payload,
@@ -3250,3 +3273,358 @@ export async function sendWaChatMessage(
     };
   }
 }
+
+export async function fetchWAGateChatList(
+  gasUrl: string,
+  options: {
+    sessionId: string;
+    filter?: WAGateChatFilter;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+    includeCounts?: boolean;
+  },
+  adminToken?: string
+): Promise<ApiResult<WAGateChatListResult>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'success',
+      message: 'Mode Lokal',
+      data: {
+        sessionId: options.sessionId || '',
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: 60,
+        hasMore: false,
+        counts: { all: 0, unread: 0, groups: 0, archived: 0 },
+      },
+    };
+  }
+  try {
+    return await callGasPost<WAGateChatListResult>(url, {
+      action: 'wagateChatList',
+      adminToken: adminToken || '',
+      sessionId: options.sessionId,
+      filter: options.filter || 'all',
+      search: options.search || '',
+      page: options.page || 1,
+      pageSize: options.pageSize || 60,
+      includeCounts: Boolean(options.includeCounts),
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat daftar obrolan WA.',
+    };
+  }
+}
+
+export async function fetchWAGateChatMessages(
+  gasUrl: string,
+  options: {
+    sessionId: string;
+    jid: string;
+    limit?: number;
+    beforeId?: number;
+    search?: string;
+  },
+  adminToken?: string
+): Promise<ApiResult<WAGateChatMessagesResult>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return {
+      status: 'success',
+      message: 'Mode Lokal',
+      data: {
+        sessionId: options.sessionId,
+        jid: options.jid,
+        items: [],
+        hasMore: false,
+        oldestId: 0,
+      },
+    };
+  }
+  try {
+    return await callGasPost<WAGateChatMessagesResult>(url, {
+      action: 'wagateChatMessages',
+      adminToken: adminToken || '',
+      sessionId: options.sessionId,
+      jid: options.jid,
+      limit: options.limit || 80,
+      beforeId: options.beforeId || 0,
+      search: options.search || '',
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat riwayat pesan obrolan.',
+    };
+  }
+}
+
+export async function requestWAGateLoadOlder(
+  gasUrl: string,
+  sessionId: string,
+  jid: string,
+  adminToken?: string
+): Promise<ApiResult<{ requested: boolean; message: string }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ requested: boolean; message: string }>(url, {
+      action: 'wagateChatLoadOlder',
+      adminToken: adminToken || '',
+      sessionId,
+      jid,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal meminta riwayat pesan lama dari ponsel.',
+    };
+  }
+}
+
+export async function fetchWAGateChatAvatars(
+  gasUrl: string,
+  sessionId: string,
+  jids: string[],
+  adminToken?: string
+): Promise<ApiResult<{ avatars: Record<string, string> }>> {
+  const url = gasUrl.trim();
+  if (!url || jids.length === 0) {
+    return { status: 'success', message: 'OK', data: { avatars: {} } };
+  }
+  try {
+    return await callGasPost<{ avatars: Record<string, string> }>(url, {
+      action: 'wagateChatAvatars',
+      adminToken: adminToken || '',
+      sessionId,
+      jids: jids.slice(0, 30),
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat foto profil WhatsApp.',
+    };
+  }
+}
+
+export async function fetchWAGateChatInfo(
+  gasUrl: string,
+  sessionId: string,
+  jid: string,
+  adminToken?: string
+): Promise<ApiResult<WAGateChatInfo>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<WAGateChatInfo>(url, {
+      action: 'wagateChatInfo',
+      adminToken: adminToken || '',
+      sessionId,
+      jid,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memuat info obrolan WhatsApp.',
+    };
+  }
+}
+
+export async function fetchWAGateChatMedia(
+  gasUrl: string,
+  sessionId: string,
+  msgId: string,
+  jid?: string,
+  adminToken?: string
+): Promise<ApiResult<WAGateChatMediaResult>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<WAGateChatMediaResult>(url, {
+      action: 'wagateChatMedia',
+      adminToken: adminToken || '',
+      sessionId,
+      msgId,
+      jid: jid || '',
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal mengunduh media pesan WA.',
+    };
+  }
+}
+
+export async function syncWAGateChatGroups(
+  gasUrl: string,
+  sessionId: string,
+  adminToken?: string
+): Promise<ApiResult<{ synced: number; syncedGroups: number; syncedContacts: number }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ synced: number; syncedGroups: number; syncedContacts: number }>(url, {
+      action: 'wagateChatSyncGroups',
+      adminToken: adminToken || '',
+      sessionId,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal menyinkronkan grup & kontak WA.',
+    };
+  }
+}
+
+export async function markWAGateChatRead(
+  gasUrl: string,
+  sessionId: string,
+  jid: string,
+  adminToken?: string
+): Promise<ApiResult<{ jid: string; unreadCount: number }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'success', message: 'OK', data: { jid, unreadCount: 0 } };
+  }
+  try {
+    return await callGasPost<{ jid: string; unreadCount: number }>(url, {
+      action: 'wagateChatRead',
+      adminToken: adminToken || '',
+      sessionId,
+      jid,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal menandai sudah dibaca.',
+    };
+  }
+}
+
+export async function patchWAGateChat(
+  gasUrl: string,
+  sessionId: string,
+  jid: string,
+  patch: { isPinned?: boolean; isArchived?: boolean; isMuted?: boolean },
+  adminToken?: string
+): Promise<ApiResult<{ jid: string; isPinned: boolean; isArchived: boolean; isMuted: boolean }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ jid: string; isPinned: boolean; isArchived: boolean; isMuted: boolean }>(url, {
+      action: 'wagateChatPatch',
+      adminToken: adminToken || '',
+      sessionId,
+      jid,
+      ...patch,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal memperbarui status obrolan.',
+    };
+  }
+}
+
+export async function reactWAGateChatMessage(
+  gasUrl: string,
+  sessionId: string,
+  jid: string,
+  msgId: string,
+  emoji: string,
+  adminToken?: string
+): Promise<ApiResult<{ msgId: string; reactions: Record<string, string> }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ msgId: string; reactions: Record<string, string> }>(url, {
+      action: 'wagateChatReact',
+      adminToken: adminToken || '',
+      sessionId,
+      jid,
+      msgId,
+      emoji,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal mengirim reaksi emoji.',
+    };
+  }
+}
+
+export async function editWAGateChatMessage(
+  gasUrl: string,
+  sessionId: string,
+  jid: string,
+  msgId: string,
+  text: string,
+  adminToken?: string
+): Promise<ApiResult<{ msgId: string; body: string; isEdited: boolean }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ msgId: string; body: string; isEdited: boolean }>(url, {
+      action: 'wagateChatEdit',
+      adminToken: adminToken || '',
+      sessionId,
+      jid,
+      msgId,
+      text,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal mengedit pesan.',
+    };
+  }
+}
+
+export async function deleteWAGateChatMessage(
+  gasUrl: string,
+  sessionId: string,
+  jid: string,
+  msgId: string,
+  scope: 'everyone' | 'local',
+  adminToken?: string
+): Promise<ApiResult<{ msgId: string; scope: string }>> {
+  const url = gasUrl.trim();
+  if (!url) {
+    return { status: 'error', message: 'Layanan belum terhubung.' };
+  }
+  try {
+    return await callGasPost<{ msgId: string; scope: string }>(url, {
+      action: 'wagateChatDelete',
+      adminToken: adminToken || '',
+      sessionId,
+      jid,
+      msgId,
+      scope,
+    });
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Gagal menghapus pesan.',
+    };
+  }
+}
+

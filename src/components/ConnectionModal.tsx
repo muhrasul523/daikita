@@ -60,6 +60,7 @@ import { SearchableOption, SearchableSelect } from './SearchableSelect';
 
 interface ConnectionModalProps {
   isOpen: boolean;
+  isSuperAdmin?: boolean;
   onClose: () => void;
   gasUrl: string;
   connectionStatus: 'connected' | 'local' | 'error';
@@ -160,6 +161,7 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ checked, onChange, label, d
 
 export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   isOpen,
+  isSuperAdmin = false,
   onClose,
   gasUrl,
   connectionStatus,
@@ -172,6 +174,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [activeSection, setActiveSection] = useState<
     'identitas' | 'rekening' | 'notifikasi' | 'koneksi'
   >('identitas');
+
+  useEffect(() => {
+    if (!isSuperAdmin && activeSection === 'koneksi') {
+      setActiveSection('identitas');
+    }
+  }, [isSuperAdmin, activeSection]);
 
   // State Identitas, Logo & Preview WA
   const [namaLembaga, setNamaLembaga] = useState(config.namaLembaga);
@@ -611,7 +619,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         : DEFAULT_EMAIL_TEMPLATE_REMINDER;
 
     setIsSavingSettings(true);
-    const ok = await onSavePengaturan({
+    const payloadToSave: SavePengaturanPayload = {
       namaLembaga: namaLembaga.trim() || 'DAIKITA — Dakwah Pelosok',
       tagline: tagline.trim(),
       logoUrl,
@@ -630,12 +638,6 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       catatanPembayaran: catatanPembayaran.trim(),
       infoRekening: cleanRekening,
       enableWaNotif,
-      waProvider,
-      waEndpointUrl: waEndpointUrl.trim() || 'https://www.rechat.id/api/v1/messages',
-      waApiKey: waApiKey.trim(),
-      wagateBaseUrl: wagateBaseUrl.trim().replace(/\/+$/, '') || DEFAULT_WAGATE_BASE_URL,
-      wagateApiToken: wagateApiToken.trim(),
-      wagateDefaultSessionId: wagateDefaultSessionId.trim(),
       waTemplates: cleanWaTemplates.length > 0 ? cleanWaTemplates : DEFAULT_WA_TEMPLATES,
       waFollowupTemplates:
         cleanFollowupTemplates.length > 0
@@ -652,7 +654,6 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           : DEFAULT_WA_INVITE_TEMPLATES,
       waGroupName: waGroupName.trim() || 'Grup Donatur DAIKITA — Dakwah Pelosok',
       waGroupLink: waGroupLink.trim(),
-      waGroupId: waGroupId.trim(),
       showWaGroupPublic,
       callCenterWa: callCenterWa.trim(),
       callCenterLabel: callCenterLabel.trim() || 'Call Center Admin DAIKITA',
@@ -661,14 +662,28 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       enableAdminWaGroupNotif,
       adminWaGroupName: adminWaGroupName.trim() || 'Grup Admin DAIKITA — Dakwah Pelosok',
       adminWaGroupLink: adminWaGroupLink.trim(),
-      adminWaGroupId: adminWaGroupId.trim(),
       enableEmailNotif,
-      emailSenderAlias: emailSenderAlias.trim() || 'lajnahdai.dpp@gmail.com',
       emailSenderName: emailSenderName.trim() || 'DAIKITA — Dakwah Pelosok',
       emailTemplateDaftar: safeEmailDaftar,
       emailTemplateReminder: safeEmailReminder,
       emailTemplates: [safeEmailDaftar, safeEmailReminder],
-    });
+    };
+
+    if (isSuperAdmin) {
+      payloadToSave.waProvider = waProvider;
+      payloadToSave.waEndpointUrl =
+        waEndpointUrl.trim() || 'https://www.rechat.id/api/v1/messages';
+      payloadToSave.waApiKey = waApiKey.trim();
+      payloadToSave.wagateBaseUrl =
+        wagateBaseUrl.trim().replace(/\/+$/, '') || DEFAULT_WAGATE_BASE_URL;
+      payloadToSave.wagateApiToken = wagateApiToken.trim();
+      payloadToSave.wagateDefaultSessionId = wagateDefaultSessionId.trim();
+      payloadToSave.waGroupId = waGroupId.trim();
+      payloadToSave.adminWaGroupId = adminWaGroupId.trim();
+      payloadToSave.emailSenderAlias = emailSenderAlias.trim() || 'lajnahdai.dpp@gmail.com';
+    }
+
+    const ok = await onSavePengaturan(payloadToSave);
     setIsSavingSettings(false);
     if (ok) {
       setLogoPendingUpload(null);
@@ -838,26 +853,32 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
               id="modal-pengaturan-title"
               className="text-lg font-bold text-slate-900 dark:text-slate-100 truncate"
             >
-              Pengaturan Aplikasi (Super Admin)
+              {isSuperAdmin ? 'Pengaturan Aplikasi (Super Admin)' : 'Pengaturan Lembaga & Donasi'}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
-              Status sinkronisasi:{' '}
-              <span
-                className={
-                  connectionStatus === 'connected'
-                    ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+            {isSuperAdmin ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
+                Status sinkronisasi:{' '}
+                <span
+                  className={
+                    connectionStatus === 'connected'
+                      ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                      : connectionStatus === 'error'
+                      ? 'font-semibold text-rose-600 dark:text-rose-400'
+                      : 'font-semibold text-sky-700 dark:text-sky-400'
+                  }
+                >
+                  {connectionStatus === 'connected'
+                    ? 'Sinkronisasi Aktif'
                     : connectionStatus === 'error'
-                    ? 'font-semibold text-rose-600 dark:text-rose-400'
-                    : 'font-semibold text-sky-700 dark:text-sky-400'
-                }
-              >
-                {connectionStatus === 'connected'
-                  ? 'Sinkronisasi Aktif'
-                  : connectionStatus === 'error'
-                  ? 'Koneksi Bermasalah'
-                  : 'Mode Lokal (Offline)'}
-              </span>
-            </p>
+                    ? 'Koneksi Bermasalah'
+                    : 'Mode Lokal (Offline)'}
+                </span>
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
+                Atur logo, nama lembaga, rekening donasi, QRIS, grup WA, dan format pesan.
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -870,14 +891,24 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         </div>
 
         <div className="px-5 sm:px-6 pt-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 p-1">
+          <div
+            className={`grid grid-cols-2 ${
+              isSuperAdmin ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+            } gap-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 p-1`}
+          >
             {(
-              [
-                { key: 'identitas', label: 'Identitas & Logo', icon: ImageIcon },
-                { key: 'rekening', label: 'Rekening & QRIS', icon: Landmark },
-                { key: 'notifikasi', label: 'WA & Email', icon: BellRing },
-                { key: 'koneksi', label: 'Sinkronisasi', icon: Server },
-              ] as const
+              isSuperAdmin
+                ? ([
+                    { key: 'identitas', label: 'Identitas & Logo', icon: ImageIcon },
+                    { key: 'rekening', label: 'Rekening & QRIS', icon: Landmark },
+                    { key: 'notifikasi', label: 'WA & Email', icon: BellRing },
+                    { key: 'koneksi', label: 'Sinkronisasi', icon: Server },
+                  ] as const)
+                : ([
+                    { key: 'identitas', label: 'Identitas & Logo', icon: ImageIcon },
+                    { key: 'rekening', label: 'Rekening & QRIS', icon: Landmark },
+                    { key: 'notifikasi', label: 'Notifikasi & Grup', icon: BellRing },
+                  ] as const)
             ).map((item) => {
               const Icon = item.icon;
               const active = activeSection === item.key;
@@ -1020,29 +1051,39 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     {tagline || 'Dukungan Amal Infak, Kuatkan Ikhtiar, Teguhkan Amanah.'}
                   </p>
                 </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
-                  Agar gambar pratinjau WhatsApp menampilkan logo resmi Anda secara langsung saat
-                  tautan dibagikan, unduh kedua file di bawah setelah memilih file logo lalu simpan
-                  menimpa file di folder <code className="font-mono font-semibold">public/</code>.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadOgPreview()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-slate-700 cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5 shrink-0" />
-                    <span>Unduh Preview WA (og-preview.png)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadFavicon()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5 shrink-0" />
-                    <span>Unduh Favicon (favicon.png)</span>
-                  </button>
-                </div>
+                {isSuperAdmin ? (
+                  <>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
+                      Agar gambar pratinjau WhatsApp menampilkan logo resmi Anda secara langsung saat
+                      tautan dibagikan, unduh kedua file di bawah setelah memilih file logo lalu
+                      simpan menimpa file di folder{' '}
+                      <code className="font-mono font-semibold">public/</code>.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadOgPreview()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-slate-700 cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5 shrink-0" />
+                        <span>Unduh Preview WA (og-preview.png)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadFavicon()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5 shrink-0" />
+                        <span>Unduh Favicon (favicon.png)</span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed safe-wrap">
+                    Logo, nama lembaga, dan tagline di atas otomatis tampil pada halaman aplikasi
+                    dan portal donatur setelah Anda klik Simpan Pengaturan.
+                  </p>
+                )}
               </div>
 
               <div className="flex justify-end pt-2">
@@ -1307,7 +1348,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       checked={enableEmailNotif}
                       onChange={setEnableEmailNotif}
                       label="Notifikasi Email Donatur"
-                      description="Kirim email otomatis via alias lembaga."
+                      description="Kirim email otomatis saat daftar & pengingat bulanan."
                     />
                     <ToggleSwitch
                       checked={enableAdminWaGroupNotif}
@@ -1318,7 +1359,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   </div>
                 </div>
 
-                {/* Metode Koneksi WA (Switch ReChat <-> WAGate) */}
+                {/* Metode Koneksi WA (Switch ReChat <-> WAGate) — Khusus Super Admin */}
+                {isSuperAdmin && (
                 <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 bg-white/95 dark:bg-slate-900/70 p-4 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
@@ -1551,6 +1593,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* Grup WA Khusus Para Admin */}
                 <div className="rounded-2xl border border-teal-200/80 dark:border-teal-800/75 bg-teal-50/40 dark:bg-teal-950/25 p-4 space-y-3">
@@ -1569,7 +1612,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div
+                    className={`grid grid-cols-1 ${
+                      isSuperAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                    } gap-2.5`}
+                  >
                     <div className="min-w-0">
                       <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
                         Nama Grup WA Admin
@@ -1594,47 +1641,55 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                         className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                       />
                     </div>
-                    <div className="min-w-0">
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        ID Grup WA Admin (Wajib untuk API)
-                      </label>
-                      <input
-                        type="text"
-                        value={adminWaGroupId}
-                        onChange={(e) => setAdminWaGroupId(e.target.value)}
-                        placeholder="120363...@g.us"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
+                    {isSuperAdmin && (
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          ID Grup WA Admin (Wajib untuk API)
+                        </label>
+                        <input
+                          type="text"
+                          value={adminWaGroupId}
+                          onChange={(e) => setAdminWaGroupId(e.target.value)}
+                          placeholder="120363...@g.us"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
-                      Simpan pengaturan dulu setelah mengubah API Key / ID Grup, lalu uji kirim.
-                    </p>
-                    <button
-                      type="button"
-                      disabled={isTestingAdminGroup || !adminWaGroupId.trim()}
-                      onClick={() => void handleTestAdminWaGroup()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
-                    >
-                      <Send className="h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        {isTestingAdminGroup ? 'Mengirim ke Grup...' : 'Tes Kirim ke Grup Admin'}
-                      </span>
-                    </button>
-                  </div>
+                  {isSuperAdmin && (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 safe-wrap">
+                          Simpan pengaturan dulu setelah mengubah API Key / ID Grup, lalu uji kirim.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={isTestingAdminGroup || !adminWaGroupId.trim()}
+                          onClick={() => void handleTestAdminWaGroup()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          <Send className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {isTestingAdminGroup
+                              ? 'Mengirim ke Grup...'
+                              : 'Tes Kirim ke Grup Admin'}
+                          </span>
+                        </button>
+                      </div>
 
-                  {adminGroupTestDetail && (
-                    <div
-                      className={`rounded-xl px-3 py-2 text-xs font-medium safe-wrap ${
-                        adminGroupTestDetail.ok
-                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
-                          : 'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800'
-                      }`}
-                    >
-                      {adminGroupTestDetail.text}
-                    </div>
+                      {adminGroupTestDetail && (
+                        <div
+                          className={`rounded-xl px-3 py-2 text-xs font-medium safe-wrap ${
+                            adminGroupTestDetail.ok
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
+                              : 'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800'
+                          }`}
+                        >
+                          {adminGroupTestDetail.text}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -1678,7 +1733,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     description="Jika dinonaktifkan, pilihan & tombol Gabung Grup WA disembunyikan dari halaman Pendaftaran dan Penyaluran Donasi."
                   />
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div
+                    className={`grid grid-cols-1 ${
+                      isSuperAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                    } gap-2.5`}
+                  >
                     <div className="min-w-0">
                       <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
                         Nama Grup WA Donatur
@@ -1703,18 +1762,20 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                         className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                       />
                     </div>
-                    <div className="min-w-0">
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        ID Grup WA Donatur (Untuk Deteksi Otomatis)
-                      </label>
-                      <input
-                        type="text"
-                        value={waGroupId}
-                        onChange={(e) => setWaGroupId(e.target.value)}
-                        placeholder="120363...@g.us"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
+                    {isSuperAdmin && (
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          ID Grup WA Donatur (Untuk Deteksi Otomatis)
+                        </label>
+                        <input
+                          type="text"
+                          value={waGroupId}
+                          onChange={(e) => setWaGroupId(e.target.value)}
+                          placeholder="120363...@g.us"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Daftar Template WA — Terpisah 3 Jenis Pesan */}
@@ -2016,19 +2077,25 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="min-w-0">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        Email Pengirim (Alias)
-                      </label>
-                      <input
-                        type="email"
-                        value={emailSenderAlias}
-                        onChange={(e) => setEmailSenderAlias(e.target.value)}
-                        placeholder="lajnahdai.dpp@gmail.com"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
+                  <div
+                    className={`grid grid-cols-1 ${
+                      isSuperAdmin ? 'sm:grid-cols-2' : ''
+                    } gap-3`}
+                  >
+                    {isSuperAdmin && (
+                      <div className="min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          Email Pengirim (Alias)
+                        </label>
+                        <input
+                          type="email"
+                          value={emailSenderAlias}
+                          onChange={(e) => setEmailSenderAlias(e.target.value)}
+                          placeholder="lajnahdai.dpp@gmail.com"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                         Nama Pengirim Email
@@ -2114,7 +2181,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 </div>
               </form>
 
-              {/* Uji Kirim Notifikasi Donatur */}
+              {/* Uji Kirim Notifikasi Donatur — Khusus Super Admin */}
+              {isSuperAdmin && (
               <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/75 dark:bg-slate-900/55 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -2211,10 +2279,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
             </div>
           )}
 
-          {activeSection === 'koneksi' && (
+          {isSuperAdmin && activeSection === 'koneksi' && (
             <div className="space-y-5">
               <form onSubmit={handleSaveUrlSubmit} className="space-y-4">
                 <div>

@@ -326,10 +326,7 @@ export default function App() {
     if (visibleAdminTabs.length > 0 && !visibleAdminTabs.some((t) => t.key === activeTab)) {
       setActiveTab(visibleAdminTabs[0].key);
     }
-    if (!isSuperAdmin && isModalOpen) {
-      setIsModalOpen(false);
-    }
-  }, [adminSession, isSuperAdmin, activeTab, isModalOpen, visibleAdminTabs]);
+  }, [adminSession, activeTab, visibleAdminTabs]);
 
   // Tutup drawer sidebar mobile saat menekan tombol Escape
   useEffect(() => {
@@ -1673,19 +1670,23 @@ export default function App() {
             {!isSidebarCollapsed && <span className="truncate">Portal Donatur</span>}
           </button>
 
-          {isSuperAdmin && (
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(true)}
-              title={isSidebarCollapsed ? 'Pengaturan Lembaga & Sistem' : undefined}
-              className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-              } py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer`}
-            >
-              <Settings2 className="h-4 w-4 shrink-0" />
-              {!isSidebarCollapsed && <span className="truncate">Pengaturan</span>}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            title={
+              isSidebarCollapsed
+                ? isSuperAdmin
+                  ? 'Pengaturan Lembaga & Sistem'
+                  : 'Pengaturan Lembaga & Donasi'
+                : undefined
+            }
+            className={`w-full flex items-center ${
+              isSidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            } py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer`}
+          >
+            <Settings2 className="h-4 w-4 shrink-0" />
+            {!isSidebarCollapsed && <span className="truncate">Pengaturan</span>}
+          </button>
 
           <button
             type="button"
@@ -1742,19 +1743,17 @@ export default function App() {
                 <span>Portal Donatur</span>
               </button>
 
-              {isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileSidebarOpen(false);
-                    setIsModalOpen(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  <Settings2 className="h-4 w-4 shrink-0" />
-                  <span>Pengaturan Lembaga</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileSidebarOpen(false);
+                  setIsModalOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Settings2 className="h-4 w-4 shrink-0" />
+                <span>Pengaturan Lembaga</span>
+              </button>
 
               <button
                 type="button"
@@ -1850,16 +1849,14 @@ export default function App() {
                 )}
               </button>
 
-              {isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Settings2 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Pengaturan</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Settings2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Pengaturan</span>
+              </button>
 
               <button
                 type="button"
@@ -2148,7 +2145,7 @@ export default function App() {
               onBulkUpdateStatusGrup={handleBulkUpdateStatusGrup}
               onSyncGroupMembers={handleSyncGroupMembers}
               onSendBroadcastSingle={handleSendBroadcastSingle}
-              onOpenSettings={isSuperAdmin ? () => setIsModalOpen(true) : undefined}
+              onOpenSettings={() => setIsModalOpen(true)}
               onNotify={notify}
             />
           )}
@@ -2269,33 +2266,30 @@ export default function App() {
               >
                 Buka Portal Donatur
               </button>
-              {isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(true)}
-                  className="font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 hover:underline whitespace-nowrap cursor-pointer"
-                >
-                  Pengaturan Lembaga, Rekening, QRIS &amp; Notifikasi
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(true)}
+                className="font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Pengaturan Lembaga, Rekening &amp; QRIS
+              </button>
             </div>
           </div>
         </footer>
       </div>
 
-      {isSuperAdmin && (
-        <ConnectionModal
-          isOpen={isModalOpen}
-          onClose={() => setIsModalOpen(false)}
-          gasUrl={gasUrl}
-          connectionStatus={connectionStatus}
-          config={data.config}
-          onSaveUrl={handleSaveGasUrl}
-          onSavePengaturan={handleSavePengaturan}
-          onTestNotification={handleTestNotification}
-          onNotify={notify}
-        />
-      )}
+      <ConnectionModal
+        isOpen={isModalOpen}
+        isSuperAdmin={isSuperAdmin}
+        onClose={() => setIsModalOpen(false)}
+        gasUrl={gasUrl}
+        connectionStatus={connectionStatus}
+        config={data.config}
+        onSaveUrl={handleSaveGasUrl}
+        onSavePengaturan={handleSavePengaturan}
+        onTestNotification={handleTestNotification}
+        onNotify={notify}
+      />
 
       {toastOverlay}
     </div>

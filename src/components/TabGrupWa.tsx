@@ -617,7 +617,7 @@ export const TabGrupWa: React.FC<TabGrupWaProps> = ({
                     id="grupwa-wagate-device"
                     value={selectedWaSessionId}
                     onChange={(e) => setSelectedWaSessionId(e.target.value)}
-                    className="flex-1 max-w-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="flex-1 max-w-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 [color-scheme:light] dark:[color-scheme:dark] focus:border-emerald-500 focus:outline-none"
                   >
                     {waDevices.map((dev) => (
                       <option key={dev.sessionId} value={dev.sessionId}>

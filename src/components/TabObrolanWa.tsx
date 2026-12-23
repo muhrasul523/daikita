@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle2,
+  Check,
+  CheckCheck,
+  ChevronDown,
   Image as ImageIcon,
   Link2,
   Loader2,
@@ -14,7 +16,6 @@ import {
   Search,
   Send,
   Smartphone,
-  User,
   Users,
   X,
 } from 'lucide-react';
@@ -58,6 +59,34 @@ interface ChatThread {
   lastMessage: WaChatMessage;
   messages: WaChatMessage[];
   matchedDonor?: Donatur;
+  trailingIncomingCount: number;
+}
+
+const AVATAR_TONES = [
+  'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  'bg-sky-600/15 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
+  'bg-teal-600/15 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300',
+  'bg-amber-600/15 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
+  'bg-indigo-600/15 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
+  'bg-rose-600/15 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+];
+
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
+function getInitials(name: string): string {
+  const clean = String(name || '').trim();
+  if (!clean) return 'WA';
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
 }
 
 function normalizePhoneDigits(raw: string): string {
@@ -66,14 +95,51 @@ function normalizePhoneDigits(raw: string): string {
   return String(raw || '').replace(/\D/g, '');
 }
 
-function formatShortTime(waktu: string): string {
+function parseDatePart(waktu: string): { datePart: string; timePart: string } {
   const s = String(waktu || '').trim();
-  if (!s) return '';
-  const parts = s.split(' ');
+  if (!s) return { datePart: '', timePart: '' };
+  const parts = s.split(/\s+/);
   if (parts.length >= 2) {
-    return parts[1].slice(0, 5);
+    return { datePart: parts[0], timePart: parts[1].slice(0, 5) };
   }
-  return s.slice(0, 16);
+  return { datePart: '', timePart: s.slice(0, 16) };
+}
+
+function formatThreadTimeLabel(waktu: string): string {
+  const { datePart, timePart } = parseDatePart(waktu);
+  if (!datePart) return timePart;
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  if (datePart === todayStr) return timePart;
+  if (datePart.startsWith('1970-')) return timePart;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart);
+  if (!m) return timePart || datePart;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1));
+  return `${Number(m[3])} ${months[monthIdx]}`;
+}
+
+function formatDayDivider(waktu: string): string {
+  const { datePart } = parseDatePart(waktu);
+  if (!datePart || datePart.startsWith('1970-')) return 'Riwayat Pesan';
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const yesterday = new Date(now.getTime() - 86400000);
+  const yesterdayStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(yesterday.getDate()).padStart(2, '0')}`;
+  if (datePart === todayStr) return 'Hari Ini';
+  if (datePart === yesterdayStr) return 'Kemarin';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart);
+  if (!m) return datePart;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1));
+  return `${Number(m[3])} ${months[monthIdx]} ${m[1]}`;
 }
 
 export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
@@ -97,14 +163,16 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
 
   // Filter daftar obrolan: '' = Semua Perangkat (default agar tidak ada chat tersembunyi)
   const [filterSessionId, setFilterSessionId] = useState<string>('');
+  const [isDeviceDropdownOpen, setIsDeviceDropdownOpen] = useState(false);
   // Perangkat aktif yang dipakai untuk mengirim balasan / pesan baru
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [messages, setMessages] = useState<WaChatMessage[]>([]);
+  const [groupNameMap, setGroupNameMap] = useState<Record<string, string>>({});
   const [isLoadingChats, setIsLoadingChats] = useState(false);
   const [isActivatingWebhook, setIsActivatingWebhook] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterMode, setFilterMode] = useState<'all' | 'donor' | 'group' | 'incoming'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'incoming' | 'donor' | 'group'>('all');
   const [activeThreadKey, setActiveThreadKey] = useState<string>('');
   const [replyText, setReplyText] = useState('');
   const [attachQris, setAttachQris] = useState(false);
@@ -126,7 +194,21 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
   const [composeTagAll, setComposeTagAll] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const deviceDropdownRef = useRef<HTMLDivElement | null>(null);
   const triedInitialDeviceRefreshRef = useRef(false);
+  const fetchedGroupsForSessionRef = useRef<Set<string>>(new Set());
+
+  // Tutup dropdown perangkat saat klik di luar
+  useEffect(() => {
+    if (!isDeviceDropdownOpen) return;
+    const handleClickOutside = (ev: MouseEvent) => {
+      if (deviceDropdownRef.current && !deviceDropdownRef.current.contains(ev.target as Node)) {
+        setIsDeviceDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isDeviceDropdownOpen]);
 
   // Muat perangkat otomatis saat menu Obrolan WA dibuka jika daftar perangkat masih kosong
   useEffect(() => {
@@ -148,6 +230,29 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
       setSelectedSessionId(preferred.sessionId);
     }
   }, [isWAGate, devices, connectedDevices, selectedSessionId, config.wagateDefaultSessionId]);
+
+  // Tarik nama asli Grup WA di latar belakang agar chat grup tidak hanya tampil "Grup WA"
+  useEffect(() => {
+    if (!isWAGate || connectedDevices.length === 0 || !gasUrl.trim()) return;
+    const targetDev =
+      connectedDevices.find((d) => d.sessionId === (filterSessionId || selectedSessionId)) ||
+      connectedDevices[0];
+    if (!targetDev || fetchedGroupsForSessionRef.current.has(targetDev.sessionId)) return;
+    fetchedGroupsForSessionRef.current.add(targetDev.sessionId);
+
+    void fetchWAGateGroups(gasUrl, targetDev.sessionId, adminToken).then((res) => {
+      if (res.status === 'success' && res.data?.groups?.length) {
+        const nextMap: Record<string, string> = {};
+        for (const g of res.data.groups) {
+          if (g.id && g.subject) {
+            nextMap[g.id] = g.subject;
+          }
+        }
+        setGroupNameMap((prev) => ({ ...prev, ...nextMap }));
+        setComposeGroups((prev) => (prev.length > 0 ? prev : res.data!.groups));
+      }
+    });
+  }, [isWAGate, connectedDevices, filterSessionId, selectedSessionId, gasUrl, adminToken]);
 
   const donorByPhoneMap = useMemo(() => {
     const map = new Map<string, Donatur>();
@@ -225,6 +330,10 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
       const existing = map.get(key);
       const normPhone = msg.isGroup ? '' : normalizePhoneDigits(msg.noWa);
       const matchedDonor = normPhone ? donorByPhoneMap.get(normPhone) : undefined;
+      const resolvedGroupName = msg.isGroup ? groupNameMap[msg.chatJid] || '' : '';
+      const cleanMsgContact =
+        msg.contactName && msg.contactName !== 'Grup WA' ? msg.contactName : '';
+
       if (!existing) {
         map.set(key, {
           chatKey: key,
@@ -232,28 +341,37 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
           noWa: msg.noWa || key,
           contactName:
             matchedDonor?.namaLengkap ||
-            msg.contactName ||
-            (msg.isGroup ? 'Grup WA' : msg.noWa || 'Kontak WA'),
+            resolvedGroupName ||
+            cleanMsgContact ||
+            (msg.isGroup ? 'Grup WhatsApp' : msg.noWa || 'Kontak WA'),
           isGroup: msg.isGroup,
           sessionId: msg.sessionId,
           deviceName: msg.deviceName || msg.sessionId,
           lastMessage: msg,
           messages: [msg],
           matchedDonor,
+          trailingIncomingCount: msg.direction === 'in' ? 1 : 0,
         });
       } else {
         existing.messages.push(msg);
         existing.lastMessage = msg;
-        if (!existing.matchedDonor && matchedDonor) {
+        if (msg.direction === 'in') {
+          existing.trailingIncomingCount += 1;
+        } else {
+          existing.trailingIncomingCount = 0;
+        }
+        if (resolvedGroupName) {
+          existing.contactName = resolvedGroupName;
+        } else if (!existing.matchedDonor && matchedDonor) {
           existing.matchedDonor = matchedDonor;
           existing.contactName = matchedDonor.namaLengkap;
         } else if (
           !existing.matchedDonor &&
-          msg.contactName &&
-          msg.contactName !== msg.noWa &&
-          existing.contactName === existing.noWa
+          cleanMsgContact &&
+          cleanMsgContact !== msg.noWa &&
+          (existing.contactName === existing.noWa || existing.contactName === 'Grup WhatsApp')
         ) {
-          existing.contactName = msg.contactName;
+          existing.contactName = cleanMsgContact;
         }
       }
     }
@@ -261,7 +379,19 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
     return Array.from(map.values()).sort((a, b) =>
       String(b.lastMessage.waktu || '').localeCompare(String(a.lastMessage.waktu || ''))
     );
-  }, [messages, donorByPhoneMap]);
+  }, [messages, donorByPhoneMap, groupNameMap]);
+
+  const counts = useMemo(() => {
+    let incoming = 0;
+    let donor = 0;
+    let group = 0;
+    for (const t of threads) {
+      if (t.lastMessage.direction === 'in') incoming += 1;
+      if (t.matchedDonor) donor += 1;
+      if (t.isGroup) group += 1;
+    }
+    return { all: threads.length, incoming, donor, group };
+  }, [threads]);
 
   const filteredThreads = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -284,6 +414,17 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
     [threads, activeThreadKey]
   );
 
+  // Jika memilih thread yang punya sessionId aktif, sinkronkan perangkat pengirim
+  useEffect(() => {
+    if (!activeThread || !isWAGate) return;
+    if (
+      activeThread.sessionId &&
+      connectedDevices.some((d) => d.sessionId === activeThread.sessionId)
+    ) {
+      setSelectedSessionId(activeThread.sessionId);
+    }
+  }, [activeThread?.chatKey, activeThread?.sessionId, isWAGate, connectedDevices]);
+
   useEffect(() => {
     if (activeThread && chatEndRef.current) {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
@@ -295,6 +436,11 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
     [devices, selectedSessionId]
   );
 
+  const filterDeviceObj = useMemo(
+    () => devices.find((d) => d.sessionId === filterSessionId) || null,
+    [devices, filterSessionId]
+  );
+
   const handleLoadGroupsForCompose = async () => {
     if (!isWAGate) return;
     setIsLoadingGroups(true);
@@ -302,11 +448,23 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
     setIsLoadingGroups(false);
     if (res.status === 'success' && res.data) {
       setComposeGroups(res.data.groups || []);
+      const nextMap: Record<string, string> = {};
+      for (const g of res.data.groups || []) {
+        if (g.id && g.subject) nextMap[g.id] = g.subject;
+      }
+      setGroupNameMap((prev) => ({ ...prev, ...nextMap }));
       if (res.data.groups.length === 0) {
         onNotify('info', 'Belum ada grup ditemukan pada perangkat ini.');
       }
     } else {
       onNotify('error', 'Gagal memuat daftar grup WA', res.message);
+    }
+  };
+
+  const handleOpenComposeModal = () => {
+    setIsComposeOpen(true);
+    if (isWAGate && composeGroups.length === 0 && (selectedSessionId || connectedDevices[0])) {
+      void handleLoadGroupsForCompose();
     }
   };
 
@@ -431,109 +589,10 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
   }, [donaturList, composeDonorSearch]);
 
   return (
-    <div className="space-y-4">
-      {/* Top Toolbar: Device Selector + Auto Refresh + Kirim Pesan Baru */}
-      <div className="glass-surface rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 shrink-0">
-            <MessageCircle className="h-4.5 w-4.5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
-              Obrolan WA &amp; Kirim Pesan Langsung
-            </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {isWAGate
-                ? 'Pantau pesan masuk & balas langsung melalui perangkat WhatsApp terhubung.'
-                : 'Kirim pesan langsung ke donatur & pantau riwayat percakapan.'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {isWAGate && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5">
-              <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <select
-                value={filterSessionId}
-                onChange={(e) => {
-                  const nextVal = e.target.value;
-                  setFilterSessionId(nextVal);
-                  if (nextVal) setSelectedSessionId(nextVal);
-                }}
-                aria-label="Filter Perangkat WA"
-                className="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none max-w-[205px]"
-              >
-                {devices.length === 0 ? (
-                  <option value="">
-                    {isLoadingDevices ? 'Memuat perangkat...' : 'Belum ada perangkat'}
-                  </option>
-                ) : (
-                  <>
-                    <option value="">Semua Perangkat ({devices.length})</option>
-                    {devices.map((d) => (
-                      <option key={d.sessionId} value={d.sessionId}>
-                        {d.deviceName || d.sessionId}{' '}
-                        {d.status === 'connected' ? '● Aktif' : '○ Offline'}
-                      </option>
-                    ))}
-                  </>
-                )}
-              </select>
-              <button
-                type="button"
-                disabled={isLoadingDevices}
-                onClick={() => void onRefreshDevices(true)}
-                title="Muat ulang perangkat"
-                className="text-slate-400 hover:text-emerald-600 cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3 w-3 ${isLoadingDevices ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setAutoRefresh((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors ${
-              autoRefresh
-                ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <Radio className={`h-3.5 w-3.5 ${autoRefresh ? 'animate-pulse' : ''}`} />
-            <span>{autoRefresh ? 'Live 8 dtk' : 'Manual'}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isLoadingChats}
-            onClick={() => void loadChats(false)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoadingChats ? 'animate-spin' : ''}`} />
-            <span>Segarkan</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsComposeOpen(true);
-              if (isWAGate && composeGroups.length === 0 && selectedSessionId) {
-                void handleLoadGroupsForCompose();
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-sm cursor-pointer"
-          >
-            <MessageSquarePlus className="h-4 w-4" />
-            <span>Kirim Pesan Baru</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Banner Status Perangkat & Sinkronisasi Pesan Masuk */}
+    <div className="space-y-3">
+      {/* Banner Peringatan hanya muncul jika ada kendala perangkat */}
       {isWAGate && (devicesError || devices.length === 0) && (
-        <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/75 dark:bg-amber-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/80 dark:bg-amber-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-900 dark:text-amber-200 safe-wrap">
@@ -570,14 +629,15 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
         </div>
       )}
 
-      {isWAGate && isSuperAdmin && devices.length > 0 && threads.length <= 1 && (
-        <div className="rounded-2xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/70 dark:bg-sky-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      {/* Bantuan cepat aktivasi Webhook khusus Super Admin jika chat masih kosong */}
+      {isWAGate && isSuperAdmin && devices.length > 0 && threads.length === 0 && (
+        <div className="rounded-2xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/75 dark:bg-sky-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertCircle className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
             <p className="text-xs text-sky-900 dark:text-sky-200 safe-wrap">
-              <strong>Info Obrolan Real-Time:</strong> Riwayat chat lama di HP tidak ditarik otomatis
-              oleh WAGate. Pesan baru yang masuk akan tampil otomatis di sini setelah{' '}
-              <strong>Webhook Obrolan WA</strong> diaktifkan.
+              <strong>Info Obrolan Real-Time:</strong> Riwayat chat lama di HP tidak ditarik otomatis.
+              Pesan baru akan langsung tampil di sini setelah <strong>Webhook Obrolan WA</strong>{' '}
+              diaktifkan.
             </p>
           </div>
           <button
@@ -596,42 +656,235 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
         </div>
       )}
 
-      {/* Split-Pane Live Chat Workspace */}
-      <div className="glass-surface rounded-2xl border border-slate-200/80 dark:border-slate-700/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[540px] max-h-[72vh]">
-        {/* Left Pane: Daftar Obrolan */}
+      {/* Ruang Kerja Obrolan WA Bergaya WAGate / WhatsApp Web */}
+      <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0c161c] shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100vh-160px)] min-h-[560px]">
+        {/* Panel Kiri: Perangkat Aktif + Pencarian + Daftar Obrolan */}
         <div
-          className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200/80 dark:border-slate-700/80 flex flex-col min-h-0 ${
+          className={`lg:col-span-4 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200/80 dark:border-slate-800 flex flex-col min-h-0 bg-white dark:bg-[#0e1a21] ${
             activeThread ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          <div className="p-3 border-b border-slate-200/80 dark:border-slate-700/80 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/50">
+          {/* Header Panel Kiri (seperti WAGate) */}
+          <div className="p-3.5 border-b border-slate-200/80 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                  {isWAGate ? 'Perangkat Aktif' : 'Obrolan WA'}
+                </span>
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    !isWAGate || connectedDevices.length > 0
+                      ? 'bg-emerald-500'
+                      : 'bg-amber-500'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setAutoRefresh((v) => !v)}
+                  title={autoRefresh ? 'Pembaruan otomatis aktif (tiap 8 detik)' : 'Pembaruan manual'}
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    autoRefresh
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
+                  }`}
+                >
+                  <Radio className={`h-3 w-3 ${autoRefresh ? 'animate-pulse' : ''}`} />
+                  <span>{autoRefresh ? 'Live' : 'Manual'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleOpenComposeModal}
+                  title="Mulai Obrolan Baru"
+                  className="rounded-lg p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+                >
+                  <MessageSquarePlus className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoadingChats}
+                  onClick={() => {
+                    void loadChats(false);
+                    if (isWAGate) void onRefreshDevices(false);
+                  }}
+                  title="Segarkan Obrolan & Perangkat"
+                  className="rounded-lg p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-4 w-4 ${isLoadingChats ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {/* Pemilih Perangkat Kustom (Kontras sempurna di Light & Dark Mode) */}
+            {isWAGate && (
+              <div ref={deviceDropdownRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsDeviceDropdownOpen((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-slate-50 dark:bg-[#091318] px-3 py-2.5 text-left text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-emerald-500/70 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0 truncate">
+                    <span
+                      className={`h-2 w-2 rounded-full shrink-0 ${
+                        filterDeviceObj
+                          ? filterDeviceObj.status === 'connected'
+                            ? 'bg-emerald-500'
+                            : 'bg-amber-400'
+                          : connectedDevices.length > 0
+                          ? 'bg-emerald-500'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {devices.length === 0
+                        ? isLoadingDevices
+                          ? 'Memuat perangkat...'
+                          : 'Belum ada perangkat'
+                        : filterDeviceObj
+                        ? `${filterDeviceObj.deviceName || filterDeviceObj.sessionId}${
+                            filterDeviceObj.phoneNumber ? ` — ${filterDeviceObj.phoneNumber}` : ''
+                          }`
+                        : `Semua Perangkat (${devices.length}) · ${connectedDevices.length} Aktif`}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${
+                      isDeviceDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {isDeviceDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#112029] shadow-xl py-1.5 max-h-64 overflow-y-auto clean-scroll">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterSessionId('');
+                        setIsDeviceDropdownOpen(false);
+                      }}
+                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                        filterSessionId === ''
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <span className="truncate">Semua Perangkat ({devices.length})</span>
+                      {filterSessionId === '' && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+
+                    {devices.map((d) => {
+                      const isPicked = filterSessionId === d.sessionId;
+                      const isOnline = d.status === 'connected';
+                      return (
+                        <button
+                          key={d.sessionId}
+                          type="button"
+                          onClick={() => {
+                            setFilterSessionId(d.sessionId);
+                            setSelectedSessionId(d.sessionId);
+                            setIsDeviceDropdownOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            isPicked
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span
+                              className={`h-2 w-2 rounded-full shrink-0 ${
+                                isOnline ? 'bg-emerald-500' : 'bg-amber-400'
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold">
+                                {d.deviceName || d.sessionId}
+                              </p>
+                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                                {d.phoneNumber ? `+${d.phoneNumber}` : 'Belum tertaut nomor'} ·{' '}
+                                {isOnline ? 'Aktif' : 'Belum terhubung'}
+                              </p>
+                            </div>
+                          </div>
+                          {isPicked && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+
+                    <div className="mt-1 pt-1 border-t border-slate-100 dark:border-slate-800 px-2 flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        disabled={isLoadingDevices}
+                        onClick={() => {
+                          setIsDeviceDropdownOpen(false);
+                          void onRefreshDevices(true);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${isLoadingDevices ? 'animate-spin' : ''}`} />
+                        <span>Muat Ulang</span>
+                      </button>
+                      {onGoToPerangkatWa && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsDeviceDropdownOpen(false);
+                            onGoToPerangkatWa();
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 cursor-pointer"
+                        >
+                          <Smartphone className="h-3 w-3" />
+                          <span>Kelola Perangkat</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Kotak Pencarian */}
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Cari nama, nomor WA, atau isi pesan..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                placeholder="Cari nama, nomor, atau pesan..."
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#091318] pl-9 pr-8 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+
+            {/* Filter Kategori Obrolan */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 clean-scroll">
               {(
                 [
-                  { id: 'all', label: `Semua (${threads.length})` },
-                  { id: 'donor', label: 'Donatur' },
-                  { id: 'incoming', label: 'Pesan Masuk' },
-                  { id: 'group', label: 'Grup' },
+                  { id: 'all', label: `Semua (${counts.all})` },
+                  { id: 'incoming', label: `Masuk (${counts.incoming})` },
+                  { id: 'donor', label: `Donatur (${counts.donor})` },
+                  { id: 'group', label: `Grup (${counts.group})` },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setFilterMode(tab.id)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
                     filterMode === tab.id
                       ? 'bg-emerald-600 text-white'
-                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                      : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700/80'
                   }`}
                 >
                   {tab.label}
@@ -640,77 +893,103 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+          {/* Daftar Percakapan */}
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80 clean-scroll">
             {isLoadingChats && threads.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+              <div className="py-16 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
-                <span>Memuat obrolan...</span>
+                <span>Memuat obrolan WhatsApp...</span>
               </div>
             ) : filteredThreads.length === 0 ? (
-              <div className="py-12 px-4 text-center space-y-2">
-                <MessageCircle className="h-8 w-8 text-slate-300 dark:text-slate-600 mx-auto" />
-                <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  Belum ada percakapan ditemukan
+              <div className="py-14 px-5 text-center space-y-2.5">
+                <div className="h-11 w-11 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+                  <MessageCircle className="h-5 w-5" />
+                </div>
+                <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Belum ada obrolan ditemukan
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {isSuperAdmin ? (
-                    <>
-                      Klik <strong>Kirim Pesan Baru</strong> untuk memulai chat, atau aktifkan
-                      Webhook di menu <strong>Perangkat WA</strong> agar pesan masuk tampil otomatis
-                      di sini.
-                    </>
-                  ) : (
-                    <>
-                      Klik <strong>Kirim Pesan Baru</strong> untuk memulai percakapan dengan donatur
-                      atau grup WhatsApp.
-                    </>
-                  )}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Mulai percakapan baru dengan donatur atau tunggu pesan masuk dari WhatsApp.
                 </p>
+                <button
+                  type="button"
+                  onClick={handleOpenComposeModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  <span>Mulai Obrolan Baru</span>
+                </button>
               </div>
             ) : (
               filteredThreads.map((t) => {
                 const isSelected = activeThreadKey === t.chatKey;
+                const isIncomingLatest = t.lastMessage.direction === 'in';
+                const tone = getAvatarTone(t.chatKey);
+                const groupSenderPrefix =
+                  t.isGroup && isIncomingLatest && t.lastMessage.sentBy
+                    ? `${t.lastMessage.sentBy}: `
+                    : '';
+
                 return (
                   <button
                     key={t.chatKey}
                     type="button"
                     onClick={() => setActiveThreadKey(t.chatKey)}
-                    className={`w-full text-left px-3.5 py-3 transition-colors flex items-start gap-2.5 cursor-pointer ${
+                    className={`w-full text-left px-3.5 py-3 transition-colors flex items-center gap-3 cursor-pointer ${
                       isSelected
-                        ? 'bg-emerald-50/90 dark:bg-emerald-950/50 border-l-2 border-emerald-600'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/45'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/45'
                     }`}
                   >
                     <div
-                      className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 font-bold text-xs ${
-                        t.isGroup
-                          ? 'bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300'
-                          : t.matchedDonor
-                          ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                      }`}
+                      className={`h-11 w-11 rounded-full flex items-center justify-center shrink-0 font-extrabold text-xs ${tone}`}
                     >
-                      {t.isGroup ? <Users className="h-4 w-4" /> : <User className="h-4 w-4" />}
+                      {t.isGroup ? (
+                        <Users className="h-4.5 w-4.5" />
+                      ) : (
+                        <span>{getInitials(t.contactName)}</span>
+                      )}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[13px] font-bold text-slate-900 dark:text-slate-100 truncate">
                           {t.contactName}
                         </p>
-                        <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
-                          {formatShortTime(t.lastMessage.waktu)}
+                        <span
+                          className={`text-[11px] shrink-0 tabular-nums font-medium ${
+                            isIncomingLatest && !isSelected
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {formatThreadTimeLabel(t.lastMessage.waktu)}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1 mt-0.5">
-                        {t.matchedDonor && (
-                          <span className="rounded bg-emerald-100 dark:bg-emerald-950 px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
-                            Donatur
-                          </span>
-                        )}
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {t.lastMessage.direction === 'out' ? 'Anda: ' : ''}
-                          {t.lastMessage.text}
-                        </p>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1 min-w-0">
+                          {!isIncomingLatest && (
+                            <CheckCheck className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                          )}
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {groupSenderPrefix}
+                            {t.lastMessage.text}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {t.matchedDonor && (
+                            <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                              Donatur
+                            </span>
+                          )}
+                          {t.trailingIncomingCount > 0 && !isSelected && (
+                            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                              {t.trailingIncomingCount > 99 ? '99+' : t.trailingIncomingCount}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </button>
@@ -720,30 +999,40 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
           </div>
         </div>
 
-        {/* Right Pane: Isi Percakapan & Balasan */}
+        {/* Panel Kanan: Kanvas Obrolan WA */}
         <div
-          className={`lg:col-span-8 flex flex-col min-h-0 bg-slate-50/40 dark:bg-slate-950/30 ${
+          className={`lg:col-span-8 xl:col-span-8 flex flex-col min-h-0 wa-chat-pattern ${
             activeThread ? 'flex' : 'hidden lg:flex'
           }`}
         >
           {!activeThread ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2.5">
-              <div className="h-14 w-14 rounded-2xl bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
+              <div className="h-14 w-14 rounded-2xl bg-emerald-500 text-white shadow-lg shadow-emerald-500/20 flex items-center justify-center">
                 <MessageCircle className="h-7 w-7" />
               </div>
-              <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100">
-                Pilih Obrolan untuk Mulai Membalas
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm">
-                Pilih kontak di sebelah kiri untuk membaca riwayat pesan dan membalas secara
-                langsung, atau klik <strong>Kirim Pesan Baru</strong>.
-              </p>
+              <div className="space-y-1.5 max-w-md">
+                <h3 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                  Obrolan WA {config.appBrandName || 'DAIKITA'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Pilih salah satu obrolan di sebelah kiri untuk membaca dan membalas pesan secara
+                  langsung, atau mulai percakapan baru ke donatur maupun grup WhatsApp.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenComposeModal}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 shadow-sm transition-colors cursor-pointer"
+              >
+                <MessageSquarePlus className="h-4 w-4" />
+                <span>Mulai Obrolan Baru</span>
+              </button>
             </div>
           ) : (
             <>
               {/* Header Percakapan Aktif */}
-              <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/80 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-[#0e1a21]/95 backdrop-blur-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
                     onClick={() => setActiveThreadKey('')}
@@ -752,75 +1041,118 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </button>
+                  <div
+                    className={`h-10 w-10 rounded-full flex items-center justify-center shrink-0 font-extrabold text-xs ${getAvatarTone(
+                      activeThread.chatKey
+                    )}`}
+                  >
+                    {activeThread.isGroup ? (
+                      <Users className="h-4 w-4" />
+                    ) : (
+                      <span>{getInitials(activeThread.contactName)}</span>
+                    )}
+                  </div>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
-                        {activeThread.contactName}
-                      </p>
+                    <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                      {activeThread.contactName}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono tabular-nums truncate">
+                        {activeThread.isGroup ? 'Grup WhatsApp' : `+${activeThread.noWa}`}
+                      </span>
                       {activeThread.matchedDonor && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-950/70 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" />
-                          <span>
-                            {activeThread.matchedDonor.idDonatur} ·{' '}
-                            {formatRupiah(activeThread.matchedDonor.nominalKomitmen)}/bln
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            {activeThread.matchedDonor.idDonatur} ({formatRupiah(activeThread.matchedDonor.nominalKomitmen)}/bln)
                           </span>
-                        </span>
+                        </>
                       )}
                     </div>
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                      {activeThread.isGroup ? activeThread.chatJid : `+${activeThread.noWa}`}
-                      {activeThread.deviceName ? ` · Perangkat: ${activeThread.deviceName}` : ''}
-                    </p>
                   </div>
                 </div>
+
+                {/* Pilihan Perangkat Pengirim Balasan */}
+                {isWAGate && devices.length > 0 && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hidden sm:inline">
+                      Balas via:
+                    </span>
+                    <select
+                      value={selectedSessionId}
+                      onChange={(e) => setSelectedSessionId(e.target.value)}
+                      aria-label="Pilih perangkat untuk membalas"
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#091318] px-2.5 py-1.5 text-xs font-bold text-slate-800 dark:text-slate-100 focus:border-emerald-500 focus:outline-none max-w-[190px]"
+                    >
+                      {devices.map((d) => (
+                        <option key={d.sessionId} value={d.sessionId}>
+                          {d.deviceName || d.sessionId} ({d.status === 'connected' ? 'Aktif' : 'Offline'})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
-              {/* Bubble Pesan */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-                {activeThread.messages.map((m) => {
+              {/* Daftar Bubble Pesan dengan Pemisah Tanggal */}
+              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2 clean-scroll">
+                {activeThread.messages.map((m, idx) => {
                   const isOut = m.direction === 'out';
+                  const currentDay = formatDayDivider(m.waktu);
+                  const prevDay =
+                    idx > 0 ? formatDayDivider(activeThread.messages[idx - 1].waktu) : '';
+                  const showDivider = idx === 0 || currentDay !== prevDay;
+                  const { timePart } = parseDatePart(m.waktu);
+
                   return (
-                    <div
-                      key={m.idPesan}
-                      className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}
-                    >
-                      <div
-                        className={`max-w-[82%] sm:max-w-[74%] rounded-2xl px-3.5 py-2.5 shadow-sm space-y-1 ${
-                          isOut
-                            ? 'bg-emerald-600 text-white rounded-br-sm'
-                            : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700 rounded-bl-sm'
-                        }`}
-                      >
-                        {!isOut && activeThread.isGroup && (m.sentBy || m.contactName) && (
-                          <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                            {m.sentBy || m.contactName}
-                          </p>
-                        )}
-                        {m.mediaUrl && (
-                          <div
-                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold ${
-                              isOut
-                                ? 'bg-white/15 text-white'
-                                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200'
-                            }`}
-                          >
-                            <ImageIcon className="h-3 w-3" />
-                            <span>Lampiran Media / QRIS</span>
-                          </div>
-                        )}
-                        <p className="text-xs whitespace-pre-wrap break-words leading-relaxed">
-                          {m.text}
-                        </p>
+                    <React.Fragment key={m.idPesan}>
+                      {showDivider && (
+                        <div className="flex justify-center py-2">
+                          <span className="rounded-lg bg-white/90 dark:bg-[#112029]/95 border border-slate-200/80 dark:border-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 shadow-xs">
+                            {currentDay}
+                          </span>
+                        </div>
+                      )}
+                      <div className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}>
                         <div
-                          className={`flex items-center justify-end gap-1.5 text-[10px] tabular-nums ${
-                            isOut ? 'text-emerald-100/90' : 'text-slate-400'
+                          className={`max-w-[84%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 shadow-xs space-y-1 ${
+                            isOut
+                              ? 'bg-emerald-600 dark:bg-emerald-700 text-white rounded-br-sm'
+                              : 'bg-white dark:bg-[#13232c] text-slate-900 dark:text-slate-100 border border-slate-200/70 dark:border-slate-800 rounded-bl-sm'
                           }`}
                         >
-                          {isOut && m.sentBy && <span>{m.sentBy} ·</span>}
-                          <span>{formatShortTime(m.waktu)}</span>
+                          {!isOut && activeThread.isGroup && (m.sentBy || m.contactName) && (
+                            <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                              {m.sentBy || m.contactName}
+                            </p>
+                          )}
+                          {m.mediaUrl && (
+                            <div
+                              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                isOut
+                                  ? 'bg-white/15 text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-200'
+                              }`}
+                            >
+                              <ImageIcon className="h-3.5 w-3.5" />
+                              <span>Lampiran Media / QRIS</span>
+                            </div>
+                          )}
+                          <p className="text-[13px] whitespace-pre-wrap break-words leading-relaxed">
+                            {m.text}
+                          </p>
+                          <div
+                            className={`flex items-center justify-end gap-1 text-[10px] tabular-nums pt-0.5 ${
+                              isOut ? 'text-emerald-100/90' : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {isOut && m.sentBy && <span>{m.sentBy} ·</span>}
+                            <span>{timePart}</span>
+                            {isOut && <CheckCheck className="h-3 w-3" />}
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    </React.Fragment>
                   );
                 })}
                 <div ref={chatEndRef} />
@@ -829,39 +1161,41 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
               {/* Composer Balasan */}
               <form
                 onSubmit={handleSendReply}
-                className="p-3 border-t border-slate-200/80 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/85 space-y-2"
+                className="px-4 py-3 border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-[#0e1a21]/95 space-y-2"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  {config.qrisUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setAttachQris((v) => !v)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
-                        attachQris
-                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <QrCode className="h-3.5 w-3.5" />
-                      <span>{attachQris ? 'QRIS Dilampirkan' : '+ Lampirkan QRIS'}</span>
-                    </button>
-                  )}
-                  {activeThread.isGroup && isWAGate && (
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={groupTagAll}
-                        onChange={(e) => setGroupTagAll(e.target.checked)}
-                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                      />
-                      <span>Sebut Semua Anggota (Tag All)</span>
-                    </label>
-                  )}
-                </div>
+                {(config.qrisUrl || (activeThread.isGroup && isWAGate)) && (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {config.qrisUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setAttachQris((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition-colors ${
+                          attachQris
+                            ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        <span>{attachQris ? 'QRIS Dilampirkan' : '+ Lampirkan QRIS'}</span>
+                      </button>
+                    )}
+                    {activeThread.isGroup && isWAGate && (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={groupTagAll}
+                          onChange={(e) => setGroupTagAll(e.target.checked)}
+                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span>Sebut Semua Anggota (Tag All)</span>
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex items-end gap-2">
                   <textarea
-                    rows={2}
+                    rows={1}
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     onKeyDown={(e) => {
@@ -870,13 +1204,13 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                         void handleSendReply(e);
                       }
                     }}
-                    placeholder="Ketik balasan pesan WA... (Enter kirim, Shift+Enter baris baru)"
-                    className="flex-1 resize-none rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    placeholder="Ketik pesan... (Enter kirim, Shift+Enter baris baru)"
+                    className="flex-1 resize-none rounded-xl border border-slate-200 dark:border-slate-700/90 bg-slate-50 dark:bg-[#091318] px-3.5 py-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none min-h-[42px] max-h-28"
                   />
                   <button
                     type="submit"
                     disabled={isSending || (!replyText.trim() && !attachQris)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 h-[42px] text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 shrink-0 transition-colors cursor-pointer"
                   >
                     {isSending ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -892,21 +1226,21 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
         </div>
       </div>
 
-      {/* Modal Kirim Pesan Baru */}
+      {/* Modal Mulai Obrolan / Kirim Pesan Baru */}
       {isComposeOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
           <form
             onSubmit={handleSendCompose}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0e1a21] p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto clean-scroll"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
-                Kirim Pesan WhatsApp Langsung
+                Mulai Obrolan / Kirim Pesan Baru
               </h3>
               <button
                 type="button"
                 onClick={() => setIsComposeOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -920,7 +1254,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                 <select
                   value={selectedSessionId}
                   onChange={(e) => setSelectedSessionId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#091318] px-3 py-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                 >
                   {devices.length === 0 ? (
                     <option value="">Belum ada perangkat WA</option>
@@ -929,7 +1263,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                       <option key={d.sessionId} value={d.sessionId}>
                         {d.deviceName || d.sessionId}{' '}
                         {d.phoneNumber ? `(+${d.phoneNumber})` : ''} —{' '}
-                        {d.status === 'connected' ? 'Terhubung' : d.status}
+                        {d.status === 'connected' ? 'Terhubung' : 'Belum terhubung'}
                       </option>
                     ))
                   )}
@@ -938,7 +1272,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
             )}
 
             {/* Pilih Jenis Penerima */}
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-[#091318] p-1">
               {(
                 [
                   { id: 'donor', label: 'Donatur Tetap' },
@@ -958,7 +1292,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                   className={`rounded-lg py-1.5 text-xs font-bold cursor-pointer transition-all ${
                     composeTargetType === tab.id
                       ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {tab.label}
@@ -973,9 +1307,9 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                   value={composeDonorSearch}
                   onChange={(e) => setComposeDonorSearch(e.target.value)}
                   placeholder="Cari nama atau nomor WA donatur..."
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#091318] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                 />
-                <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 clean-scroll">
                   {filteredComposeDonors.map((d) => (
                     <button
                       key={d.idDonatur}
@@ -990,7 +1324,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                       <span className="truncate">
                         {d.namaLengkap} <span className="text-slate-400">({d.idDonatur})</span>
                       </span>
-                      <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                      <span className="font-mono text-[11px] text-slate-500 shrink-0 tabular-nums">
                         {d.noWa}
                       </span>
                     </button>
@@ -1010,7 +1344,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                     value={composeManualPhone}
                     onChange={(e) => setComposeManualPhone(e.target.value)}
                     placeholder="6281234567890 / 0812..."
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#091318] px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -1022,7 +1356,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                     value={composeManualName}
                     onChange={(e) => setComposeManualName(e.target.value)}
                     placeholder="Bapak / Ibu..."
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#091318] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -1044,7 +1378,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                       <RefreshCw
                         className={`h-3 w-3 ${isLoadingGroups ? 'animate-spin' : ''}`}
                       />
-                      <span>Muat Grup dari WAGate</span>
+                      <span>Muat Daftar Grup</span>
                     </button>
                   )}
                 </div>
@@ -1052,7 +1386,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                   <select
                     value={composeSelectedGroupId}
                     onChange={(e) => setComposeSelectedGroupId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#091318] px-3 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                   >
                     <option value="">-- Pilih Grup WA ({composeGroups.length}) --</option>
                     {composeGroups.map((g) => (
@@ -1067,7 +1401,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                     value={composeSelectedGroupId}
                     onChange={(e) => setComposeSelectedGroupId(e.target.value)}
                     placeholder="Masukkan ID Grup WA (contoh: 120363xxxx@g.us)"
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#091318] px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                   />
                 )}
                 {isWAGate && (
@@ -1093,7 +1427,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
                 value={composeMessage}
                 onChange={(e) => setComposeMessage(e.target.value)}
                 placeholder="Assalamu'alaikum warahmatullahi wabarakatuh..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#091318] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </div>
 
@@ -1109,7 +1443,7 @@ export const TabObrolanWa: React.FC<TabObrolanWaProps> = ({
               </label>
             )}
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsComposeOpen(false)}

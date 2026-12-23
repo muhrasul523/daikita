@@ -100,3 +100,35 @@
 .clean-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.65);
 }
+
+/* Native select/option readability across Light & Dark mode (Windows/Chrome fix) */
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+select option {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+.dark select option {
+  background-color: #0f1c24;
+  color: #f1f5f9;
+}
+
+/* Subtle WhatsApp / WAGate dotted chat canvas background */
+.wa-chat-pattern {
+  background-color: #f4f8f6;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .wa-chat-pattern {
+  background-color: #081217;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}

@@ -719,11 +719,11 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 safe-wrap">
                       {isSuperAdmin ? (
                         <>
-                          ID Perangkat (<span className="font-mono">dev_...</span>) dibuat otomatis
-                          oleh sistem.{' '}
+                          Cukup isi nama lalu scan langsung di sini — tidak perlu menyalin Token
+                          Perangkat satu per satu.{' '}
                         </>
                       ) : (
-                        'Tambahkan perangkat baru lalu tautkan WhatsApp melalui Scan Kode QR atau Kode 8 Digit. '
+                        'Tambahkan nomor WhatsApp baru langsung dari sini lalu tautkan via Scan Kode QR atau Kode 8 Digit. '
                       )}
                       {devicesMeta && (
                         <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
@@ -759,6 +759,37 @@ export const TabPerangkatWa: React.FC<TabPerangkatWaProps> = ({
                       <Hash className="h-3.5 w-3.5" />
                       <span>Kode 8 Digit</span>
                     </button>
+                  </div>
+                </div>
+
+                {/* Panduan Singkat 3 Langkah */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px] rounded-xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
+                  <div className="flex items-start gap-2">
+                    <span className="h-5 w-5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                      <strong className="text-slate-900 dark:text-slate-100">Isi Nama</strong>{' '}
+                      perangkat lalu pilih cara tautkan (QR atau Kode 8 Digit).
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="h-5 w-5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                      <strong className="text-slate-900 dark:text-slate-100">Klik Tambah</strong>{' '}
+                      untuk memunculkan Kode QR atau Kode 8 Digit di layar.
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="h-5 w-5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                      3
+                    </span>
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                      <strong className="text-slate-900 dark:text-slate-100">Scan di HP</strong>{' '}
+                      lewat WhatsApp → Perangkat Tertaut. Status otomatis jadi Terhubung.
+                    </p>
                   </div>
                 </div>
 
